@@ -646,7 +646,16 @@ private struct MinerRootView: View {
     @AppStorage("verusmetal.cpuWorkers") private var cpuWorkers = 1
     @AppStorage("verusmetal.gpuBatchSize") private var gpuBatchSize = 256
     @AppStorage("verusmetal.performanceProfile") private var performanceProfileRaw = PerformanceProfile.balanced.rawValue
+    @AppStorage("verusmetal.appearance") private var appearanceRaw = "system"
     private let hardware = DeviceHardwareProfile.current
+
+    private var preferredColorScheme: ColorScheme? {
+        switch appearanceRaw {
+        case "light": .light
+        case "dark": .dark
+        default: nil
+        }
+    }
 
     private var maximumWorkers: Int { hardware.maximumCPUWorkerThreads }
 
@@ -674,6 +683,7 @@ private struct MinerRootView: View {
                 SettingsScreen(cpuWorkers: $cpuWorkers,
                                gpuBatchSize: $gpuBatchSize,
                                performanceProfileRaw: $performanceProfileRaw,
+                               appearanceRaw: $appearanceRaw,
                                maximumWorkers: maximumWorkers,
                                hardware: hardware,
                                isMining: miner.isRunning || miner.isStopping,
@@ -684,7 +694,11 @@ private struct MinerRootView: View {
             .tag(MinerTab.settings)
         }
         .tint(.indigo)
+        .preferredColorScheme(preferredColorScheme)
         .onAppear {
+            if !["system", "light", "dark"].contains(appearanceRaw) {
+                appearanceRaw = "system"
+            }
             cpuWorkers = min(max(0, cpuWorkers), maximumWorkers)
             if ![128, 256, 512, 1024].contains(gpuBatchSize) { gpuBatchSize = 256 }
             if PerformanceProfile(rawValue: performanceProfileRaw) == nil {
@@ -745,6 +759,8 @@ private struct OverviewScreen: View {
                             .font(.caption.bold()).foregroundStyle(miner.isRunning ? .green : .secondary)
                     }
                     Text(miner.status).font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("minerStatus")
                     if !miner.snapshot.device.isEmpty {
                         Label(miner.snapshot.device, systemImage: "memorychip")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -753,7 +769,7 @@ private struct OverviewScreen: View {
                 .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 20))
 
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 12)], spacing: 12) {
                     MetricCard(title: "GPU hashrate",
                                value: String(format: "%.3f MH/s", miner.snapshot.hashrate / 1_000_000),
                                icon: "memorychip")
@@ -862,6 +878,7 @@ private struct MiningScreen: View {
         Form {
             Section("Pool connection") {
                 TextField("stratum+tls://host:port", text: $pool)
+                    .accessibilityIdentifier("poolAddressField")
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .keyboardType(.URL).textContentType(.URL)
                     .submitLabel(.next).focused($focusedField, equals: .pool)
@@ -870,6 +887,7 @@ private struct MiningScreen: View {
                 Text("Enter the exact protocol and port supplied by your pool. TLS is preferred; the app never silently falls back to unencrypted TCP.")
                     .font(.footnote).foregroundStyle(.secondary)
                 TextField("Verus transparent wallet address", text: $wallet)
+                    .accessibilityIdentifier("walletAddressField")
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .keyboardType(.asciiCapable).submitLabel(.next)
                     .focused($focusedField, equals: .wallet)
@@ -906,6 +924,8 @@ private struct MiningScreen: View {
                         Label("Stop mining", systemImage: "stop.fill")
                             .frame(maxWidth: .infinity, minHeight: 46)
                     }
+                    .accessibilityIdentifier("stopMiningButton")
+                    }
                 } else {
                     Button {
                         focusedField = nil
@@ -915,6 +935,7 @@ private struct MiningScreen: View {
                               systemImage: miner.isStopping ? "hourglass" : "play.fill")
                             .frame(maxWidth: .infinity, minHeight: 46)
                     }
+                    .accessibilityIdentifier("startMiningButton")
                     .disabled(miner.isTesting || miner.isStopping)
                 }
             }
@@ -939,6 +960,7 @@ private struct SettingsScreen: View {
     @Binding var cpuWorkers: Int
     @Binding var gpuBatchSize: Int
     @Binding var performanceProfileRaw: String
+    @Binding var appearanceRaw: String
     let maximumWorkers: Int
     let hardware: DeviceHardwareProfile
     let isMining: Bool
@@ -947,6 +969,17 @@ private struct SettingsScreen: View {
 
     var body: some View {
         Form {
+            Section("Appearance") {
+                Picker("Color theme", selection: $appearanceRaw) {
+                    Text("System").tag("system")
+                    Text("Light").tag("light")
+                    Text("Dark").tag("dark")
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("appearancePicker")
+                Text("The app theme changes independently of mining. Cards, forms, status indicators and charts use adaptive system colors for readable contrast in both themes.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Section("Performance profile") {
                 Picker("Profile", selection: $performanceProfileRaw) {
                     ForEach(PerformanceProfile.allCases) { profile in
