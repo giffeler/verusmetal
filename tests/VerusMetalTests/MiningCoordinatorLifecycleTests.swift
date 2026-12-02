@@ -87,3 +87,28 @@ import VerusMetalCore
     #expect(group.wait(timeout: .now() + 2) == .success)
     #expect(result.withLock { $0 })
 }
+
+@Test func failedWorkerLeavesHealthyPeersMiningAndReleasesBarrier() throws {
+    let statistics = StatisticsStore()
+    let coordinator = MiningCoordinator(
+        stats: statistics, writer: JSONLEventWriter(path: nil)
+    )
+    coordinator.start()
+    coordinator.handle(.authorized)
+    coordinator.handle(.job(try makeJob(generation: 7)))
+
+    coordinator.workerDidExit(
+        workerID: 0, participantCount: 2, error: "simulated CPU worker failure"
+    )
+
+    let survivingWork = coordinator.nextWork(workerID: 1, participantCount: 2)
+    #expect(survivingWork?.generation == 7)
+    #expect(!coordinator.isStopped)
+
+    coordinator.workerDidExit(
+        workerID: 1, participantCount: 2, error: "simulated Metal worker failure"
+    )
+    #expect(coordinator.isStopped)
+    #expect(statistics.snapshot().state == .failed)
+    #expect(statistics.snapshot().lastError == "simulated Metal worker failure")
+}
