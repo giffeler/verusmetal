@@ -368,6 +368,10 @@ final class IOSMinerController: ObservableObject {
             var generation: UInt64?
             var preparedHash: PreparedVerusHash?
             var targetBytes: [UInt8] = []
+            var currentJob: VerusStratumJob?
+            var boundaryCheckCount = 0
+            var delayRefreshCount = 0
+            var cachedWorkerDelay: TimeInterval = 0
             var unreportedHashes: UInt64 = 0
             var sampleStart = ProcessInfo.processInfo.systemUptime
             var publishedRate = 0.0
@@ -379,35 +383,58 @@ final class IOSMinerController: ObservableObject {
                 }
             }
 
-            while !coordinator.isStopped {
-                let workerDelay = runtime.cpuWorkerDelay(workerIndex)
-                if workerDelay > 0 { Thread.sleep(forTimeInterval: workerDelay) }
-                guard let job = coordinator.nextWork(workerID: workerIndex, participantCount: Int(stride)) else {
-                    Thread.sleep(forTimeInterval: 0.05)
-                    continue
+            while true {
+                if currentJob == nil {
+                    if coordinator.isStopped { break }
+                    guard let nextJob = coordinator.nextWork(
+                        workerID: workerIndex, participantCount: Int(stride)
+                    ) else {
+                        if coordinator.isStopped { break }
+                        Thread.sleep(forTimeInterval: 0.05)
+                        continue
+                    }
+                    if generation != nextJob.generation {
+                        sequence = NonceSequence(start: firstNonce, maximum: nextJob.maximumNonce,
+                                                 stride: stride)
+                        preparedHash = try PreparedVerusHash(
+                            input: nextJob.hashInput, nonceOffset: nextJob.nonceOffset,
+                            nonceBytes: nextJob.nonceBytes
+                        )
+                        targetBytes = nextJob.target.bigEndianBytes
+                        generation = nextJob.generation
+                    }
+                    currentJob = nextJob
+                    boundaryCheckCount = 0
                 }
-                if generation != job.generation {
-                    sequence = NonceSequence(start: firstNonce, maximum: job.maximumNonce,
-                                             stride: stride)
-                    preparedHash = try PreparedVerusHash(
-                        input: job.hashInput, nonceOffset: job.nonceOffset,
-                        nonceBytes: job.nonceBytes
-                    )
-                    targetBytes = job.target.bigEndianBytes
-                    generation = job.generation
+
+                guard let job = currentJob, let preparedHash else {
+                    throw VerusError.invalid("CPU hash state was not prepared for the current job.")
                 }
+
+                // The runtime policy is stable between thermal/UI updates. Poll it
+                // every 64 hashes while unrestricted, and every hash when throttled.
+                if delayRefreshCount == 0 {
+                    cachedWorkerDelay = runtime.cpuWorkerDelay(workerIndex)
+                }
+                if cachedWorkerDelay > 0 {
+                    Thread.sleep(forTimeInterval: cachedWorkerDelay)
+                    delayRefreshCount = 0
+                    if coordinator.isStopped { break }
+                } else {
+                    delayRefreshCount = (delayRefreshCount + 1) % 64
+                }
+
                 let nonce: UInt64
-                do { nonce = try sequence.take(1) }
-                catch {
+                do {
+                    nonce = try sequence.take(1)
+                } catch {
                     while coordinator.isCurrent(job) && !coordinator.isStopped {
                         Thread.sleep(forTimeInterval: 0.1)
                     }
+                    currentJob = nil
                     continue
                 }
 
-                guard let preparedHash else {
-                    throw VerusError.invalid("CPU hash state was not prepared for the current job.")
-                }
                 let matchingDigest = try preparedHash.digestIfMeetsTarget(
                     nonce: nonce, targetBigEndian: targetBytes
                 )
@@ -430,6 +457,15 @@ final class IOSMinerController: ObservableObject {
                         Candidate(nonce: nonce, digest: digest),
                         for: job, alreadyVerifiedByCPU: true
                     )
+                }
+
+                boundaryCheckCount += 1
+                if boundaryCheckCount >= 64 || cachedWorkerDelay > 0 {
+                    boundaryCheckCount = 0
+                    if coordinator.isStopped { break }
+                    if !coordinator.isCurrent(job) {
+                        currentJob = nil
+                    }
                 }
             }
         } catch {
