@@ -203,6 +203,10 @@ struct ProtocolTests {
         #expect(throws: (any Error).self) {
             try VerusStratumJob.decode(p,generation:1,prefix:[1],target:.max)
         }
+        p = makeParams(); p[7] = 1
+        #expect(throws: (any Error).self) {
+            try VerusStratumJob.decode(p,generation:1,prefix:[1],target:.max)
+        }
         p = makeParams(); p[2] = "00"
         #expect(throws: (any Error).self) {
             try VerusStratumJob.decode(p,generation:1,prefix:[1],target:.max)
@@ -215,6 +219,10 @@ struct ProtocolTests {
         }
     }
     @Test func testSubscriptionAddressAndURLValidation() throws {
+        #expect(VerusStratumClient.explicitJSONBoolean(true) == true)
+        #expect(VerusStratumClient.explicitJSONBoolean(false) == false)
+        #expect(VerusStratumClient.explicitJSONBoolean(NSNumber(value: 1)) == nil)
+        #expect(VerusStratumClient.explicitJSONBoolean("true") == nil)
         #expect(try VerusStratumClient.decodeSubscription([NSNull(),"01020304"]) == [1,2,3,4])
         #expect(throws: (any Error).self) { try VerusStratumClient.decodeSubscription([NSNull(),"zz"]) }
         #expect(VerusAddress.isValid("R9HDHYTuwAr3PyRkXrhYgwycrxC7Xja8zs"))
