@@ -17,7 +17,7 @@ on:
 
 concurrency:
   group: ios-a14-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
