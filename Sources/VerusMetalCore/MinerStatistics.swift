@@ -19,6 +19,8 @@ public struct MinerSnapshot: Codable, Sendable {
     public var stale: UInt64 = 0
     public var reconnects: UInt64 = 0
     public var hashrate: Double = 0
+    public var cpuNonces: UInt64 = 0
+    public var cpuHashrate: Double = 0
     public var averageHashrate: Double = 0
     public var effectiveHashrate: Double = 0
     public var gpuSeconds: Double = 0
