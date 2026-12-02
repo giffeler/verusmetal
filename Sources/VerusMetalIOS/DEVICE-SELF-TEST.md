@@ -9,4 +9,5 @@ both compute pipelines, dispatched the tested kernels and matched the CPU
 reference digests on that device. It does not validate a pool connection, real
 mining-job layout, sustained throughput, thermal endurance or accepted shares.
 The CPU/GPU parity partition used during mining still requires separate pool-job
-and nonce-boundary validation.
+and nonce-boundary validation. A passing self-test is not a benchmark and does not
+certify any other iPhone model or iOS release.
