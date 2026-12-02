@@ -49,10 +49,10 @@ targets:
         DEFINES_MODULE: YES
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/Sources/VerusMetalCore/Bridge.h
-        OTHER_CPLUSPLUSFLAGS: "$(inherited) -mcpu=native"
+        OTHER_CPLUSPLUSFLAGS: "$(inherited) -march=armv8.2-a+crypto"
       configs:
         Release:
-          OTHER_CPLUSPLUSFLAGS: "$(inherited) -mcpu=apple-m1"
+          OTHER_CPLUSPLUSFLAGS: "$(inherited) -march=armv8.2-a+crypto"
   verusmetal:
     type: tool
     platform: macOS
@@ -78,7 +78,7 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/Sources/VerusMetalCore/Bridge.h
         CLANG_CXX_LANGUAGE_STANDARD: c++20
         MTL_LANGUAGE_REVISION: Metal30
-        OTHER_CPLUSPLUSFLAGS: "$(inherited) -std=c++20"
+        OTHER_CPLUSPLUSFLAGS: "$(inherited) -std=c++20 -march=armv8.2-a+crypto"
   VerusMetalIOS:
     type: application
     platform: iOS
