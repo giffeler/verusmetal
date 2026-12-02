@@ -184,13 +184,13 @@ final class IOSMinerController: ObservableObject {
                 let right = (try? $1.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
                 return left < right
             }
-            for oldFile in ordered.prefix(max(0, ordered.count - 4)) {
+            for oldFile in ordered.prefix(max(0, ordered.count - 3)) {
                 try? fileManager.removeItem(at: oldFile)
             }
 
             let formatter = ISO8601DateFormatter()
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            let filename = "session-\(formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-")).jsonl"
+            let filename = "session-\(formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-"))-\(UUID().uuidString.prefix(8)).jsonl"
             return directory.appendingPathComponent(filename).path
         } catch {
             return nil
