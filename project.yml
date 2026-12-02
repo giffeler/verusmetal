@@ -115,11 +115,11 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         OTHER_LDFLAGS: "$(inherited) -lc++ -Wl,-sectcreate,__TEXT,__metallib,$(TARGET_BUILD_DIR)/default.metallib"
+schemes:
   VerusMetalIOS:
     build:
       targets:
         VerusMetalIOS: all
-schemes:
   VerusMetal:
     build:
       targets:
