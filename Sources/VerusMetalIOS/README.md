@@ -1,6 +1,6 @@
 # iOS application target
 
-This target is a native SwiftUI iPhone application. It reuses the VerusHash
+This target is a native SwiftUI iPhone application targeting iOS 17 and later. It reuses the VerusHash
 v2.2 CPU verifier, Metal kernels, Stratum client and job decoder from
 \`VerusMetalCoreIOS\`.
 
@@ -12,7 +12,7 @@ The app is organized into three touch-first tabs:
   shares, device information, thermal state and the device self-test.
 - **Mining:** pool endpoint, transparent wallet address, pool password,
   current session details, and a large start/stop control.
-- **Settings:** CPU worker count and GPU batch size, persisted between launches.
+- **Settings:** Eco / Balanced / High Performance profiles, advanced CPU worker limits, GPU dispatch batch size and detected hardware capabilities, persisted between launches.
 
 Inputs disable autocorrection and capitalization where appropriate. The pool
 field uses the URL keyboard, wallet input uses an ASCII keyboard, and the form
@@ -22,8 +22,9 @@ while mining is active so the worker layout cannot change mid-job.
 ## CPU/GPU scheduling
 
 The app allows GPU-only mode or a configurable number of CPU worker threads.
-The maximum exposed setting is conservatively capped at four and at one less
-than the device's reported active logical processor count. iOS does not let an
+The maximum exposed setting is derived from the device-reported processor count,
+reserving one logical processor for iOS and the UI. The app does not pin threads
+to physical cores because iOS does not expose supported core-affinity controls. iOS does not let an
 ordinary app pin a worker to a specific physical core; the setting controls
 concurrent worker threads, not hardware-core affinity.
 
@@ -53,7 +54,7 @@ directory. The app keeps the four most recent session logs and removes older
 logs when a new session starts. Wallet addresses and pool passwords are not
 written to event fields.
 
-The GPU batch picker offers 128, 256, 512 and 1024. On compact iPhones, begin
+The GPU batch picker offers 128, 256, 512 and 1024. Eco selects 128 and disables CPU worker threads; Balanced selects 256 and at most one CPU worker; High Performance selects 1024 and the device-derived maximum CPU worker threads. Manual edits switch the profile to Custom. On compact iPhones, begin
 with 128 or 256; larger batches reserve more scratch memory and may increase
 thermal pressure. CPU and GPU rates are reported separately.
 
@@ -61,7 +62,7 @@ thermal pressure. CPU and GPU rates are reported separately.
 
 The app stops mining when iOS backgrounds it and when the thermal state reaches
 serious or critical. It keeps the display awake only while a session is active.
-Settings display live battery level/state, Low Power Mode, and thermal pressure.
+Settings display the hardware model identifier, processor count, Metal GPU name, SIMD execution width, maximum threads per threadgroup, recommended GPU working set, battery level/state, Low Power Mode and thermal pressure. iOS does not expose a reliable public GPU-core count, so GPU SIMD width and threadgroup capacity are shown instead of inventing a core count. At fair thermal pressure or Low Power Mode, the runtime reduces CPU throughput and GPU batch size; CPU workers still advance their assigned nonce ranges so throttling does not create coverage gaps. At serious or critical thermal pressure, the session stops.
 These are telemetry indicators; the app does not claim a guaranteed battery
 runtime or attempt to override iOS power management. Mining is foreground-only;
 no unrestricted background GPU operation is claimed.
