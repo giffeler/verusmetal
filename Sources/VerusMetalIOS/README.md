@@ -22,7 +22,7 @@ The app is organized into three touch-first tabs:
   shares, device information, thermal state and the device self-test.
 - **Mining:** pool endpoint, transparent wallet address, pool password,
   current session details, and a large start/stop control.
-- **Settings:** Eco / Balanced / High Performance profiles, advanced CPU worker limits, GPU dispatch batch size and detected hardware capabilities, persisted between launches.
+- **Settings:** Eco / Normal / Balanced / Maximum Performance / Custom profiles, appearance selection, advanced CPU worker limits, GPU dispatch batch size and detected hardware capabilities, persisted between launches.
 
 The pool endpoint is blank by default. Prefer `stratum+tls://` when the pool
 supports TLS; `stratum+tcp://` is accepted only when explicitly entered and is
@@ -75,7 +75,7 @@ directory. The app keeps the four most recent session logs and removes older
 logs when a new session starts. Wallet addresses and pool passwords are not
 written to event fields.
 
-The GPU batch picker offers 128, 256, 512 and 1024. Eco selects 128 and disables CPU worker threads; Balanced selects 256 and at most one CPU worker; High Performance selects 1024 and the device-derived maximum CPU worker threads. Manual edits switch the profile to Custom. On compact iPhones, begin with 128 or 256; larger batches reserve more scratch memory and may increase thermal pressure. CPU and GPU rates are reported separately.
+The GPU batch picker offers 128, 256, 512 and 1024. Eco selects 128 and disables CPU worker threads; Normal selects 256 and at most one CPU worker; Balanced selects 512 and about half of the device-derived CPU worker budget; Maximum Performance selects 1024 and the full permitted CPU worker budget. Custom preserves manual settings. Manual edits switch the profile to Custom. On compact iPhones, begin with 128 or 256; larger batches reserve more scratch memory and may increase thermal pressure. CPU and GPU rates are reported separately.
 
 ## Memory and hot-loop optimization
 
