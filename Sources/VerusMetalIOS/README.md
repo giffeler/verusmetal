@@ -44,7 +44,9 @@ Hashrate is only a throughput measurement. It is not evidence that a valid
 share was found, submitted, or accepted. The dashboard separates pool-accepted,
 pool-rejected, pending-response, and stale-candidate counts. The accepted
 counter changes only after the Stratum server replies with an explicit
-successful result for that share.
+successful result for that share. Pending replies are tracked independently.
+If a connection closes before a response arrives, those shares move to
+"abandoned"; they are not mislabeled as rejected or accepted.
 
 Each session writes a JSON Lines event log in the app's Documents/MiningLogs
 directory. The app keeps the four most recent session logs and removes older
