@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   compile-native-components:
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -30,7 +30,7 @@ jobs:
         run: |
           mkdir -p build/ios-probe
           xcrun --sdk iphoneos clang++ \
-            -target arm64-apple-ios15.0 \
+            -target arm64-apple-ios27.0 \
             -std=c++20 -O3 -Wall -Wextra -Werror \
             -Isrc/v22 \
             -c src/v22/cpu.cpp \
