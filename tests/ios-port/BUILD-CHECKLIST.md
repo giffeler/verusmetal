@@ -1,0 +1,20 @@
+# iOS build and device validation checklist
+
+The CI workflow first compiles the C++ hash core and Metal kernels for
+`arm64-apple-ios27.0`, then builds the native `VerusMetalIOS` application
+without signing.
+
+Before treating a release as usable, validate:
+
+- [ ] iOS device build succeeds with Xcode 27.
+- [ ] The embedded Metal library is found inside the app executable.
+- [ ] CPU reference digest matches a one-nonce Metal search on the device.
+- [ ] Partial nonce batches and nonce-space boundaries are handled safely.
+- [ ] Reconnect, target changes and share acknowledgements are exercised against
+      a local or test Stratum endpoint.
+- [ ] Repeated dispatches remain correct after memory pressure and thermal changes.
+- [ ] The app stops GPU work when it enters the background.
+- [ ] A real pool reports accepted shares; submitted shares alone are not proof.
+
+The GitHub-hosted Apple Silicon runner is a build host, not an iPhone 12 mini.
+A simulator smoke test is useful but cannot replace validation on the A14 device.
