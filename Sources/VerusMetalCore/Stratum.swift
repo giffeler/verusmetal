@@ -24,6 +24,7 @@ public enum StratumEvent: Sendable {
     case target(UInt256)
     case job(VerusStratumJob)
     case shareSubmitted(ShareMetadata)
+    case shareAbandoned(ShareMetadata)
     case shareResult(share: ShareMetadata, accepted: Bool, message: String?, responseMilliseconds: Double)
     case protocolError(String)
 }
@@ -120,7 +121,7 @@ public final class VerusStratumClient: @unchecked Sendable {
             self.lastReceived = Date()
             self.receivedJob = false
             self.authorized = false
-            self.pendingShares.removeAll(keepingCapacity: true)
+            self.abandonPendingShares()
             self.generation &+= 1
             let connection = NWConnection(to: self.endpoint, using: self.parameters)
             self.connection = connection
@@ -145,7 +146,7 @@ public final class VerusStratumClient: @unchecked Sendable {
             self.cancelCurrentConnection()
             self.buffer.removeAll(keepingCapacity: true)
             self.authorized = false
-            self.pendingShares.removeAll(keepingCapacity: true)
+            self.abandonPendingShares()
             self.generation &+= 1
         }
     }
@@ -354,11 +355,18 @@ public final class VerusStratumClient: @unchecked Sendable {
         connection = nil
     }
 
+    private func abandonPendingShares() {
+        for pending in pendingShares.values {
+            handler(.shareAbandoned(pending.metadata))
+        }
+        pendingShares.removeAll(keepingCapacity: true)
+    }
+
     private func reportDisconnect(_ message: String, connection candidate: NWConnection) {
         guard connection === candidate else { return }
         cancelCurrentConnection()
         buffer.removeAll(keepingCapacity: true)
-        pendingShares.removeAll(keepingCapacity: true)
+        abandonPendingShares()
         generation &+= 1
         handler(.disconnected(message))
     }
