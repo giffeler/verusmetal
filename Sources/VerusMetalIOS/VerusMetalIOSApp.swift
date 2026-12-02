@@ -483,7 +483,7 @@ private struct OverviewScreen: View {
                                    value: "\(ProcessInfo.processInfo.activeProcessorCount)")
                     LabeledContent("Thermal state", value: thermalText)
                     LabeledContent("Current job", value: miner.snapshot.jobID ?? "Waiting")
-                    LabeledContent("Job generation", value: miner.snapshot.jobGeneration.map(String.init) ?? "—")
+                    LabeledContent("Job generation", value: miner.snapshot.jobGeneration.map { String($0) } ?? "—")
                     LabeledContent("Submitted shares", value: "\(miner.snapshot.submitted)")
                     if let error = miner.snapshot.lastError {
                         LabeledContent("Last pool error", value: error)
