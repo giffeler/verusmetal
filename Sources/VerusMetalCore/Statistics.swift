@@ -1,6 +1,5 @@
 import Foundation
 import Darwin
-import Synchronization
 
 public struct MinerEvent: Codable, Sendable {
     public let schemaVersion: Int
@@ -20,17 +19,19 @@ public struct MinerEvent: Codable, Sendable {
     }
 }
 
-public final class JSONLEventWriter: Sendable {
+public final class JSONLEventWriter: @unchecked Sendable {
     private struct State {
         var handle: FileHandle?
         let encoder: JSONEncoder
         var failure: Error?
     }
 
-    private let state: Mutex<State>
+    private let lock = NSLock()
+    private var state: State
 
     public var failure: Error? {
-        state.withLock { $0.failure }
+        lock.lock(); defer { lock.unlock() }
+        return state.failure
     }
 
     public init(path: String?) {
@@ -55,22 +56,21 @@ public final class JSONLEventWriter: Sendable {
                 fputs("verusmetal event log: \(error.localizedDescription)\n", stderr)
             }
         }
-        state = Mutex(State(handle: handle, encoder: encoder, failure: failure))
+        state = State(handle: handle, encoder: encoder, failure: failure)
     }
 
     public func write(_ event: MinerEvent) {
-        state.withLock { state in
-            guard state.failure == nil, let handle = state.handle else { return }
-            do {
-                var data = try state.encoder.encode(event)
-                data.append(0x0a)
-                try Self.append(data, to: handle)
-            } catch {
-                state.failure = error
-                try? handle.close()
-                state.handle = nil
-                fputs("verusmetal event log: \(error.localizedDescription)\n", stderr)
-            }
+        lock.lock(); defer { lock.unlock() }
+        guard state.failure == nil, let handle = state.handle else { return }
+        do {
+            var data = try state.encoder.encode(event)
+            data.append(0x0a)
+            try Self.append(data, to: handle)
+        } catch {
+            state.failure = error
+            try? handle.close()
+            state.handle = nil
+            fputs("verusmetal event log: \(error.localizedDescription)\n", stderr)
         }
     }
 
@@ -86,6 +86,8 @@ public final class JSONLEventWriter: Sendable {
     }
 
     deinit {
-        state.withLock { try? $0.handle?.close() }
+        lock.lock()
+        try? state.handle?.close()
+        lock.unlock()
     }
 }
