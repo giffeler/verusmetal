@@ -61,6 +61,20 @@ jobs:
             brew install xcodegen
           fi
           xcodegen generate
+
+      - name: Run native hash and nonce-scheduling tests
+        run: |
+          xcodebuild \
+            -project VerusMetal.xcodeproj \
+            -scheme VerusMetal \
+            -configuration Profile \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/macos-derived \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+
+      - name: Build iOS device app
+        run: |
           xcodebuild \
             -project VerusMetal.xcodeproj \
             -scheme VerusMetalIOS \
