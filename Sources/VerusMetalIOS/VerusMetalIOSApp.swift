@@ -89,16 +89,34 @@ final class IOSMinerController: ObservableObject {
                 let solver = try MetalVerusSolver(batchSize: 1, validation: true)
                 let input = (0..<64).map { UInt8(truncatingIfNeeded: $0) }
                 let expected = VerusHash.digest(input)
-                let batch = try solver.search(
+                let cachedBatch = try solver.search(
                     input: input,
                     nonceOffset: 0,
                     nonceBytes: 0,
                     target: .max,
                     count: 1
                 )
-                guard batch.candidates.count == 1,
-                      batch.candidates[0].digest == expected else {
-                    throw VerusError.invalid("CPU and Metal known-answer digests differ")
+                guard cachedBatch.candidates.count == 1,
+                      cachedBatch.candidates[0].digest == expected else {
+                    throw VerusError.invalid("CPU and cached Metal digests differ")
+                }
+
+                var stridedInput = (0..<65).map { UInt8(truncatingIfNeeded: $0) }
+                stridedInput[64] = 2
+                let stridedExpected = VerusHash.digest(stridedInput)
+                let stridedBatch = try solver.search(
+                    input: (0..<65).map { UInt8(truncatingIfNeeded: $0) },
+                    nonceOffset: 64,
+                    nonceBytes: 1,
+                    target: .max,
+                    firstNonce: 2,
+                    count: 1,
+                    nonceStep: 2
+                )
+                guard stridedBatch.candidates.count == 1,
+                      stridedBatch.candidates[0].nonce == 2,
+                      stridedBatch.candidates[0].digest == stridedExpected else {
+                    throw VerusError.invalid("CPU and strided Metal digests differ")
                 }
                 Task { @MainActor [weak self] in
                     self?.isTesting = false
