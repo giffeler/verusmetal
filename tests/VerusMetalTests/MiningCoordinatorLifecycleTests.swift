@@ -11,6 +11,10 @@ import VerusMetalCore
 
     let logURL = directory.appendingPathComponent("events.jsonl")
     let statistics = StatisticsStore()
+    statistics.update {
+        $0.hashrate = 123
+        $0.cpuHashrate = 45
+    }
     let writer = JSONLEventWriter(path: logURL.path)
     let coordinator = MiningCoordinator(stats: statistics, writer: writer)
 
@@ -18,6 +22,8 @@ import VerusMetalCore
     coordinator.finish(failed: true)
 
     #expect(statistics.snapshot().state == .stopped)
+    #expect(statistics.snapshot().hashrate == 0)
+    #expect(statistics.snapshot().cpuHashrate == 0)
     let raw = try String(contentsOf: logURL, encoding: .utf8)
     let finalEvents = raw.split(separator: "\n").filter {
         $0.contains("\"type\":\"session_ended\"")
