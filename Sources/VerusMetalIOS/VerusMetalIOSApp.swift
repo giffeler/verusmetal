@@ -381,7 +381,7 @@ private struct OverviewScreen: View {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("VerusMetal").font(.largeTitle.bold())
-                    Text("Native CPU + Metal mining").font(.subheadline).foregroundStyle(.secondary)
+                    Text("Native CPU + Metal VerusHash miner").font(.subheadline).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
@@ -408,11 +408,23 @@ private struct OverviewScreen: View {
                     MetricCard(title: "CPU hashrate",
                                value: String(format: "%.1f H/s", miner.snapshot.cpuHashrate),
                                icon: "cpu")
-                    MetricCard(title: "Accepted shares", value: "\(miner.snapshot.accepted)",
+                    MetricCard(title: "Pool accepted", value: "\(miner.snapshot.accepted)",
                                icon: "checkmark.circle")
-                    MetricCard(title: "Rejected shares", value: "\(miner.snapshot.rejected)",
+                    MetricCard(title: "Pool rejected", value: "\(miner.snapshot.rejected)",
                                icon: "xmark.circle")
+                    MetricCard(title: "Pending replies",
+                               value: "\(max(0, Int(miner.snapshot.submitted) - Int(miner.snapshot.accepted) - Int(miner.snapshot.rejected)))",
+                               icon: "hourglass")
+                    MetricCard(title: "Stale candidates", value: "\(miner.snapshot.stale)",
+                               icon: "clock.arrow.circlepath")
                 }
+                Text("Hashrate measures attempted hashes per second only. It does not prove a valid share or successful mining. A share is counted as accepted only after the pool returns an explicit positive response.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+
                 VStack(alignment: .leading, spacing: 10) {
                     Label("Device", systemImage: "iphone").font(.headline)
                     LabeledContent("CPU workers", value: "\(cpuWorkers)")
@@ -498,8 +510,13 @@ private struct MiningScreen: View {
             Section("Session") {
                 LabeledContent("Status", value: miner.status)
                 LabeledContent("GPU", value: miner.snapshot.device.isEmpty ? "Not initialized" : miner.snapshot.device)
-                LabeledContent("Accepted", value: "\(miner.snapshot.accepted)")
-                LabeledContent("Rejected", value: "\(miner.snapshot.rejected)")
+                LabeledContent("Pool accepted", value: "\(miner.snapshot.accepted)")
+                LabeledContent("Pool rejected", value: "\(miner.snapshot.rejected)")
+                LabeledContent("Awaiting pool reply",
+                               value: "\(max(0, Int(miner.snapshot.submitted) - Int(miner.snapshot.accepted) - Int(miner.snapshot.rejected)))")
+                LabeledContent("Stale candidates", value: "\(miner.snapshot.stale)")
+                Text("Hashrate is a throughput metric, not proof of mining success. Only a positive pool response increments Pool accepted.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 if miner.isRunning {
                     Button(role: .destructive, action: onStop) {
                         Label("Stop mining", systemImage: "stop.fill")
