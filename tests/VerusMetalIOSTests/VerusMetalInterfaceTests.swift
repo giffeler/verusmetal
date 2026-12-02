@@ -5,7 +5,7 @@ final class VerusMetalInterfaceTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    func testPrimaryTabsAndMiningInputsAreAccessible() {
+    func testPrimaryTabsInputsKeyboardAndDarkMode() {
         let app = XCUIApplication()
         app.launch()
 
@@ -15,9 +15,20 @@ final class VerusMetalInterfaceTests: XCTestCase {
         XCTAssertTrue(miningTab.exists)
         miningTab.tap()
 
-        XCTAssertTrue(app.textFields["poolAddressField"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.textFields["walletAddressField"].exists)
+        let poolField = app.textFields["poolAddressField"]
+        XCTAssertTrue(poolField.waitForExistence(timeout: 5))
+        let walletField = app.textFields["walletAddressField"]
+        XCTAssertTrue(walletField.exists)
         XCTAssertTrue(app.buttons["startMiningButton"].exists)
+
+        poolField.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let nextKey = app.keyboards.buttons["Next"]
+        if nextKey.exists { nextKey.tap() }
+        walletField.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        let doneButton = app.buttons["Done"]
+        if doneButton.exists { doneButton.tap() }
 
         let settingsTab = app.tabBars.buttons["Settings"]
         XCTAssertTrue(settingsTab.exists)
