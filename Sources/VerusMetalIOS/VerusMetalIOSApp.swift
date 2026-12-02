@@ -820,7 +820,7 @@ private struct SettingsScreen: View {
                                value: "\(hardware.logicalCPUCount)")
                 LabeledContent("Maximum CPU worker threads",
                                value: "\(hardware.maximumCPUWorkerThreads)")
-                Text("Worker threads are not pinned to physical cores by iOS. The app reserves one logical processor for the system and UI; the actual scheduler decides where threads run.")
+                Text("Worker threads are not pinned to physical cores by iOS. The app caps worker threads one below the reported processor count to leave scheduling headroom for iOS and the UI; the system still decides where threads run.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("GPU performance") {
