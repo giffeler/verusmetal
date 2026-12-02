@@ -217,8 +217,11 @@ final class MiningCoordinator: @unchecked Sendable {
                 continue
             }
 
+            let previousGeneration = workerGenerations[workerID]
             workerGenerations[workerID] = current.generation
-            condition.broadcast()
+            if previousGeneration != current.generation {
+                condition.broadcast()
+            }
             let allWorkersReady = (0..<participantCount).allSatisfy {
                 workerGenerations[$0] == current.generation
             }
