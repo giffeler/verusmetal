@@ -22,8 +22,9 @@ while mining is active so the worker layout cannot change mid-job.
 ## CPU/GPU scheduling
 
 The app allows GPU-only mode or a configurable number of CPU worker threads.
-The maximum exposed setting is derived from the device-reported processor count,
-reserving one logical processor for iOS and the UI. The app does not pin threads
+The maximum exposed setting is derived from the currently active processor
+count, capped by the total processor count, and reserves one active processor
+for iOS and UI scheduling. The app does not pin threads
 to physical cores because iOS does not expose supported core-affinity controls. iOS does not let an
 ordinary app pin a worker to a specific physical core; the setting controls
 concurrent worker threads, not hardware-core affinity.
