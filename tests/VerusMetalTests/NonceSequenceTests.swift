@@ -1,0 +1,28 @@
+import Testing
+
+@Test func cpuAndMetalNonceResidueClassesDoNotOverlap() throws {
+    let workerCount = 2
+    let stride = UInt64(workerCount + 1)
+    var workers = (0...workerCount).map {
+        NonceSequence(start: UInt64($0), maximum: 29, stride: stride)
+    }
+
+    var seen = Set<UInt64>()
+    for _ in 0..<10 {
+        for index in workers.indices {
+            let nonce = try workers[index].take(1)
+            #expect(seen.insert(nonce).inserted)
+        }
+    }
+
+    #expect(seen.count == 30)
+    #expect(seen == Set((0...29).map(UInt64.init)))
+}
+
+@Test func nonceSequenceStopsAtInclusiveMaximumWithoutOverflow() throws {
+    var sequence = NonceSequence(start: UInt64.max - 1, maximum: UInt64.max, stride: 2)
+    #expect(try sequence.take(1) == UInt64.max - 1)
+    #expect(throws: VerusError.self) {
+        try sequence.take(1)
+    }
+}
