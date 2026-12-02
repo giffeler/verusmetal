@@ -45,6 +45,9 @@ final class MiningCoordinator: @unchecked Sendable {
     private let reconnectQueue = DispatchQueue(label: "dev.verusmetal.reconnect")
     private var client: (any MiningStratumClient)?
     private var job: VerusStratumJob?
+    // Each worker must rendezvous on one job generation before any worker
+    // starts hashing that generation. This keeps CPU and Metal on the same job.
+    private var workerGenerations: [Int: UInt64] = [:]
     private var authorized = false
     private var stopped = false
     private var reconnectAttempt = 0
@@ -147,6 +150,33 @@ final class MiningCoordinator: @unchecked Sendable {
         if !stopped && (!authorized || job == nil) { _ = condition.wait(until: Date().addingTimeInterval(0.2)) }
         return !stopped && authorized ? job : nil
     }
+    /// A generation barrier shared by every CPU worker and the Metal worker.
+    /// A new job is not handed to any worker until every participant has
+    /// reached the same generation boundary.
+    func nextWork(workerID: Int, participantCount: Int) -> VerusStratumJob? {
+        guard participantCount > 0, (0..<participantCount).contains(workerID) else { return nil }
+        condition.lock()
+        defer { condition.unlock() }
+
+        while !stopped {
+            guard authorized, let current = job else {
+                _ = condition.wait(until: Date().addingTimeInterval(0.2))
+                continue
+            }
+
+            workerGenerations[workerID] = current.generation
+            condition.broadcast()
+            let allWorkersReady = (0..<participantCount).allSatisfy {
+                workerGenerations[$0] == current.generation
+            }
+            if allWorkersReady, job?.generation == current.generation {
+                return current
+            }
+            _ = condition.wait(until: Date().addingTimeInterval(0.2))
+        }
+        return nil
+    }
+
     var isStopped: Bool { condition.lock(); defer { condition.unlock() }; return stopped }
     func isCurrent(_ work: VerusStratumJob) -> Bool {
         condition.lock(); defer { condition.unlock() }
