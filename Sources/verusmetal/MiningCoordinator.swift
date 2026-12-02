@@ -76,6 +76,7 @@ final class MiningCoordinator: @unchecked Sendable {
     private var finalizationStarted = false
     private var finishFailed = false
     private var activeWorkers = 0
+    private var workersRegistered = false
     private var reconnectAttempt = 0
     private var reconnectGeneration: UInt64 = 0
     private var reconnectWorkItem: DispatchWorkItem?
@@ -319,7 +320,11 @@ final class MiningCoordinator: @unchecked Sendable {
     func registerWorkers(_ count: Int) {
         guard count > 0 else { return }
         condition.lock()
-        if !stopped && !finishRequested { activeWorkers += count }
+        if !stopped && !finishRequested && !workersRegistered {
+            workersRegistered = true
+            activeWorkers = count
+            registeredWorkerCount = count
+        }
         condition.unlock()
     }
 
