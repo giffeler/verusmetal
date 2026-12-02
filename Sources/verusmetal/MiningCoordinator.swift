@@ -35,6 +35,21 @@ struct NonceSequence {
         else { next = last+stride }
         return first
     }
+
+    /// Allocates the largest available contiguous batch up to the requested
+    /// size, preserving the worker's stride and inclusive maximum.
+    mutating func takeUpTo(_ requestedCount: Int) throws -> (first: UInt64, count: Int) {
+        guard requestedCount > 0, !exhausted, next <= maximum else {
+            throw VerusError.invalid("Nonce range exhausted")
+        }
+        let available = (maximum-next)/stride + 1
+        let amount = min(UInt64(requestedCount), available)
+        let first = next
+        let last = first + (amount-1)*stride
+        if stride > maximum-last { exhausted = true }
+        else { next = last+stride }
+        return (first, Int(amount))
+    }
 }
 
 /// Coordinates the condition-guarded job lifecycle and reconnect handling.
