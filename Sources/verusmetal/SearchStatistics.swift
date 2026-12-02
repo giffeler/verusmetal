@@ -1,5 +1,9 @@
 import Foundation
+#if canImport(VerusMetalCoreIOS)
+import VerusMetalCoreIOS
+#else
 import VerusMetalCore
+#endif
 
 /// Starts with a one-second sample, then doubles the delay up to the user's limit.
 struct MiningStatusSchedule {
