@@ -10,6 +10,11 @@ Before treating a release as usable, validate:
 - [ ] The embedded Metal library is found inside the app executable.
 - [ ] CPU reference digest matches a one-nonce Metal search on the device.
 - [ ] Partial nonce batches and nonce-space boundaries are handled safely.
+- [ ] CPU even-nonce and GPU odd-nonce ranges are disjoint for every nonce width.
+- [ ] CPU and GPU workers both stop promptly on a new job, stop request or
+      thermal-pressure shutdown.
+- [ ] CPU-found and GPU-found candidates are both accepted by the CPU reference
+      verifier and correctly submitted to Stratum.
 - [ ] Reconnect, target changes and share acknowledgements are exercised against
       a local or test Stratum endpoint.
 - [ ] Repeated dispatches remain correct after memory pressure and thermal changes.
