@@ -912,7 +912,7 @@ private struct SettingsScreen: View {
                     Text("1024 · Highest memory use").tag(1024)
                 }
                 .disabled(isMining)
-                Text("iOS does not expose a reliable public GPU-core count. SIMD width and threadgroup limits are reported by Metal; batch size controls work per dispatch, not the number of physical GPU cores.")
+                Text("iOS does not expose a reliable public GPU-core count. Metal threadgroup limits are shown instead; batch size controls work per dispatch, not the number of physical GPU cores.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("Device safety") {
