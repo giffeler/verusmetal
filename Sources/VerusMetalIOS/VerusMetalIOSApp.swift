@@ -482,7 +482,12 @@ private struct OverviewScreen: View {
                     LabeledContent("Logical processors",
                                    value: "\(ProcessInfo.processInfo.activeProcessorCount)")
                     LabeledContent("Thermal state", value: thermalText)
+                    LabeledContent("Current job", value: miner.snapshot.jobID ?? "Waiting")
+                    LabeledContent("Job generation", value: miner.snapshot.jobGeneration.map(String.init) ?? "—")
                     LabeledContent("Submitted shares", value: "\(miner.snapshot.submitted)")
+                    if let error = miner.snapshot.lastError {
+                        LabeledContent("Last pool error", value: error)
+                    }
                 }
                 .padding(16).background(Color.secondary.opacity(0.08),
                                         in: RoundedRectangle(cornerRadius: 18))
@@ -567,6 +572,10 @@ private struct MiningScreen: View {
                                value: "\(miner.snapshot.pendingShares)")
                 LabeledContent("Abandoned shares", value: "\(miner.snapshot.abandonedShares)")
                 LabeledContent("Stale candidates", value: "\(miner.snapshot.stale)")
+                LabeledContent("Current job", value: miner.snapshot.jobID ?? "Waiting")
+                if let error = miner.snapshot.lastError {
+                    LabeledContent("Last pool error", value: error)
+                }
                 Text("Hashrate is a throughput metric, not proof of mining success. Only a positive pool response increments Pool accepted.")
                     .font(.footnote).foregroundStyle(.secondary)
                 if miner.isRunning {
