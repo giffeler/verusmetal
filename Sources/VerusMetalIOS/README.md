@@ -36,8 +36,15 @@ CPU-found candidates are checked against the job target before submission.
 
 All workers rendezvous through a job-generation barrier. After a Stratum job
 change, no worker begins hashing the new generation until every configured CPU
-worker and the Metal worker has reached that generation boundary. Candidates
-from an old generation are treated as stale and are not submitted.
+worker and the Metal worker has reached that generation boundary. CPU workers
+check for a new generation every 64 hashes (or every hash while throttled), so
+they avoid taking the coordinator lock and broadcasting on every nonce.
+Candidates from an old generation are treated as stale and are not submitted.
+
+An unexpected worker exit stops the whole session rather than silently leaving
+that worker's nonce residue class unsearched. Final session telemetry is written
+only after every worker has exited and flushed its local counters. The UI blocks
+a new session until that shutdown is complete.
 
 ## Share accounting and diagnostics
 
