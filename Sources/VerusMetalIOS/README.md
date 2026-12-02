@@ -33,6 +33,24 @@ N+1. This partitions the nonce space without overlap for the current job.
 GPU-found candidates are independently re-hashed by the CPU before submission;
 CPU-found candidates are checked against the job target before submission.
 
+All workers rendezvous through a job-generation barrier. After a Stratum job
+change, no worker begins hashing the new generation until every configured CPU
+worker and the Metal worker has reached that generation boundary. Candidates
+from an old generation are treated as stale and are not submitted.
+
+## Share accounting and diagnostics
+
+Hashrate is only a throughput measurement. It is not evidence that a valid
+share was found, submitted, or accepted. The dashboard separates pool-accepted,
+pool-rejected, pending-response, and stale-candidate counts. The accepted
+counter changes only after the Stratum server replies with an explicit
+successful result for that share.
+
+Each session writes a JSON Lines event log in the app's Documents/MiningLogs
+directory. The app keeps the four most recent session logs and removes older
+logs when a new session starts. Wallet addresses and pool passwords are not
+written to event fields.
+
 The GPU batch picker offers 128, 256, 512 and 1024. On compact iPhones, begin
 with 128 or 256; larger batches reserve more scratch memory and may increase
 thermal pressure. CPU and GPU rates are reported separately.
