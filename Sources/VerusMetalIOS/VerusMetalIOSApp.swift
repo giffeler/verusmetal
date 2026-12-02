@@ -96,11 +96,6 @@ final class IOSMinerController: ObservableObject {
             // All workers use the same stride, so no nonce is searched twice.
             let stride = UInt64(workerCount + 1)
             DispatchQueue.global(qos: .userInitiated).async {
-                defer {
-                    coordinator.workerDidExit(
-                        workerID: workerCount, participantCount: workerCount + 1
-                    )
-                }
                 Self.runMetalWorker(stats: stats, coordinator: coordinator,
                                     batchSize: batchSize, workerIndex: workerCount,
                                     stride: stride, runtime: runtime)
@@ -108,11 +103,6 @@ final class IOSMinerController: ObservableObject {
             if workerCount > 0 {
                 for index in 0..<workerCount {
                     DispatchQueue.global(qos: .utility).async {
-                        defer {
-                            coordinator.workerDidExit(
-                                workerID: index, participantCount: workerCount + 1
-                            )
-                        }
                         Self.runCPUWorker(stats: stats, coordinator: coordinator,
                                           workerIndex: index, stride: stride, runtime: runtime)
                     }
