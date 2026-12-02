@@ -71,7 +71,11 @@ final class MiningCoordinator: @unchecked Sendable {
     private var exitedWorkerIDs = Set<Int>()
     private var authorized = false
     private var stopped = false
-    private var finished = false
+    private var finishRequested = false
+    private var finishStopCompleted = false
+    private var finalizationStarted = false
+    private var finishFailed = false
+    private var activeWorkers = 0
     private var reconnectAttempt = 0
     private var reconnectGeneration: UInt64 = 0
     private var reconnectWorkItem: DispatchWorkItem?
@@ -304,13 +308,44 @@ final class MiningCoordinator: @unchecked Sendable {
         let client = client; condition.broadcast(); condition.unlock()
         client?.disconnect()
     }
+    /// Register every worker before dispatching it. Final telemetry is delayed
+    /// until all workers have exited and their local counters have been flushed.
+    func registerWorkers(_ count: Int) {
+        guard count > 0 else { return }
+        condition.lock()
+        if !stopped && !finishRequested { activeWorkers += count }
+        condition.unlock()
+    }
+
+    func workerDidExit() {
+        condition.lock()
+        if activeWorkers > 0 { activeWorkers -= 1 }
+        let shouldFinalize = finishStopCompleted && activeWorkers == 0 && !finalizationStarted
+        if shouldFinalize { finalizationStarted = true }
+        let failed = finishFailed
+        condition.unlock()
+        if shouldFinalize { finalizeSession(failed: failed) }
+    }
+
     func finish(failed: Bool = false) {
         condition.lock()
-        guard !finished else { condition.unlock(); return }
-        finished = true
+        guard !finishRequested else { condition.unlock(); return }
+        finishRequested = true
+        finishFailed = failed
         condition.unlock()
 
         stop()
+
+        condition.lock()
+        finishStopCompleted = true
+        let shouldFinalize = activeWorkers == 0 && !finalizationStarted
+        if shouldFinalize { finalizationStarted = true }
+        let finalFailure = finishFailed
+        condition.unlock()
+        if shouldFinalize { finalizeSession(failed: finalFailure) }
+    }
+
+    private func finalizeSession(failed: Bool) {
         stats.update { $0.state = failed ? .failed : .stopped }
         recordTelemetry(kind: "final")
         emit("session_ended", stats.snapshot().telemetryFields(since: nil, batchSize: batchSize))
