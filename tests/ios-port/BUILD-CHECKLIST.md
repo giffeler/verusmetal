@@ -19,6 +19,15 @@ Before treating a release as usable, validate:
       a local or test Stratum endpoint.
 - [ ] Repeated dispatches remain correct after memory pressure and thermal changes.
 - [ ] The app stops GPU work when it enters the background.
+- [ ] Overview, Mining and Settings tabs render correctly on the iPhone 12 mini.
+- [ ] Pool, wallet and password fields support touch, keyboard navigation and
+      keyboard dismissal without obscuring the start/stop controls.
+- [ ] CPU worker choices are clamped to the device-reported processor count and
+      GPU-only mode remains available.
+- [ ] Worker-count and GPU-batch settings persist across relaunch and are locked
+      while mining is active.
+- [ ] CPU/GPU hashrate and share counters update without freezing scrolling or
+      blocking touch input.
 - [ ] A real pool reports accepted shares; submitted shares alone are not proof.
 
 The GitHub-hosted Apple Silicon runner is a build host, not an iPhone 12 mini.
