@@ -319,16 +319,6 @@ final class MiningCoordinator: @unchecked Sendable {
         condition.unlock()
     }
 
-    func workerDidExit() {
-        condition.lock()
-        if activeWorkers > 0 { activeWorkers -= 1 }
-        let shouldFinalize = finishStopCompleted && activeWorkers == 0 && !finalizationStarted
-        if shouldFinalize { finalizationStarted = true }
-        let failed = finishFailed
-        condition.unlock()
-        if shouldFinalize { finalizeSession(failed: failed) }
-    }
-
     func finish(failed: Bool = false) {
         condition.lock()
         guard !finishRequested else { condition.unlock(); return }
