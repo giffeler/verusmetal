@@ -177,13 +177,13 @@ final class IOSMinerController: ObservableObject {
                     throw VerusError.invalid("Cached nonce-overlay result differs from CPU reference.")
                 }
 
-                Task { @MainActor [weak self] in
+                Task { @MainActor in
                     self?.isTesting = false
                     self?.status = "CPU and Metal self-tests passed."
                 }
             } catch {
                 let message = error.localizedDescription
-                Task { @MainActor [weak self] in
+                Task { @MainActor in
                     self?.isTesting = false
                     self?.status = "Self-test failed: \(message)"
                 }
