@@ -58,7 +58,10 @@ final class IOSMinerController: ObservableObject {
         let hardware = DeviceHardwareProfile.current
         let workerCount = min(max(0, requestedWorkers), hardware.maximumCPUWorkerThreads)
         let batchSize = [128, 256, 512, 1024].contains(requestedBatch) ? requestedBatch : 256
-        let runtime = MiningRuntimePolicy(cpuWorkerLimit: workerCount, gpuBatchLimit: batchSize)
+        let runtime = MiningRuntimePolicy(
+            cpuWorkerLimit: workerCount, gpuBatchLimit: batchSize,
+            gpuDelay: batchSize == 128 ? 0.02 : 0
+        )
         configuredCPUWorkers = workerCount
         configuredGPUBatchSize = batchSize
         runtimePolicy = runtime
@@ -248,7 +251,10 @@ final class IOSMinerController: ObservableObject {
                 let reducedCPU = thermal == .fair
                     ? min(configuredCPUWorkers, max(0, configuredCPUWorkers / 2))
                     : min(configuredCPUWorkers, 1)
-                runtimePolicy?.set(cpuWorkerLimit: reducedCPU, gpuBatchLimit: 128)
+                runtimePolicy?.set(
+                    cpuWorkerLimit: reducedCPU, gpuBatchLimit: 128,
+                    gpuDelay: thermal == .fair ? 0.05 : 0.02
+                )
                 runtimeIsThrottled = true
                 thermalCoolSince = nil
                 status = thermal == .fair
@@ -258,8 +264,11 @@ final class IOSMinerController: ObservableObject {
                 let now = ProcessInfo.processInfo.systemUptime
                 if thermalCoolSince == nil { thermalCoolSince = now }
                 if let since = thermalCoolSince, now - since >= 20 {
-                    runtimePolicy?.set(cpuWorkerLimit: configuredCPUWorkers,
-                                       gpuBatchLimit: configuredGPUBatchSize)
+                    runtimePolicy?.set(
+                        cpuWorkerLimit: configuredCPUWorkers,
+                        gpuBatchLimit: configuredGPUBatchSize,
+                        gpuDelay: configuredGPUBatchSize == 128 ? 0.02 : 0
+                    )
                     runtimeIsThrottled = false
                     thermalCoolSince = nil
                 }
@@ -332,6 +341,8 @@ final class IOSMinerController: ObservableObject {
                 let batch = try solver.search(job: job, firstNonce: allocation.first,
                                               count: allocation.count, nonceStep: stride)
                 accumulator.append(batch)?.record(in: stats)
+                let dispatchDelay = runtime.currentGPUDelay
+                if dispatchDelay > 0 { Thread.sleep(forTimeInterval: dispatchDelay) }
                 for candidate in batch.candidates {
                     try coordinator.submit(candidate, for: job)
                 }
@@ -465,16 +476,19 @@ private final class MiningRuntimePolicy: @unchecked Sendable {
     private let lock = NSLock()
     private var cpuLimit: Int
     private var gpuBatchLimit: Int
+    private var gpuDelay: TimeInterval
 
-    init(cpuWorkerLimit: Int, gpuBatchLimit: Int) {
+    init(cpuWorkerLimit: Int, gpuBatchLimit: Int, gpuDelay: TimeInterval) {
         cpuLimit = max(0, cpuWorkerLimit)
         self.gpuBatchLimit = max(128, gpuBatchLimit)
+        self.gpuDelay = max(0, gpuDelay)
     }
 
-    func set(cpuWorkerLimit: Int, gpuBatchLimit: Int) {
+    func set(cpuWorkerLimit: Int, gpuBatchLimit: Int, gpuDelay: TimeInterval) {
         lock.lock()
         cpuLimit = max(0, cpuWorkerLimit)
         self.gpuBatchLimit = max(128, gpuBatchLimit)
+        self.gpuDelay = max(0, gpuDelay)
         lock.unlock()
     }
 
@@ -488,6 +502,11 @@ private final class MiningRuntimePolicy: @unchecked Sendable {
     var currentGPUBatchLimit: Int {
         lock.lock(); defer { lock.unlock() }
         return gpuBatchLimit
+    }
+
+    var currentGPUDelay: TimeInterval {
+        lock.lock(); defer { lock.unlock() }
+        return gpuDelay
     }
 }
 
