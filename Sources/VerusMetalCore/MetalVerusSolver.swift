@@ -24,7 +24,15 @@ public struct GPUDeviceInfo: Codable, Sendable {
     public let unifiedMemory: Bool
     public let recommendedWorkingSetBytes: UInt64
 }
-public struct Candidate: Sendable { public let nonce: UInt64; public let digest: [UInt8] }
+public struct Candidate: Sendable {
+    public let nonce: UInt64
+    public let digest: [UInt8]
+
+    public init(nonce: UInt64, digest: [UInt8]) {
+        self.nonce = nonce
+        self.digest = digest
+    }
+}
 public struct SearchBatch: Sendable {
     public let nonceCount: Int
     public let gpuSeconds: Double
