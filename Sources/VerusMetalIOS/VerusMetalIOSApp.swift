@@ -118,6 +118,24 @@ final class IOSMinerController: ObservableObject {
                       stridedBatch.candidates[0].digest == stridedExpected else {
                     throw VerusError.invalid("CPU and strided Metal digests differ")
                 }
+
+                var fullInput = input
+                fullInput[0] = 2
+                let fullExpected = VerusHash.digest(fullInput)
+                let fullBatch = try solver.search(
+                    input: input,
+                    nonceOffset: 0,
+                    nonceBytes: 1,
+                    target: .max,
+                    firstNonce: 2,
+                    count: 1,
+                    nonceStep: 2
+                )
+                guard fullBatch.candidates.count == 1,
+                      fullBatch.candidates[0].nonce == 2,
+                      fullBatch.candidates[0].digest == fullExpected else {
+                    throw VerusError.invalid("CPU and full-path Metal digests differ")
+                }
                 Task { @MainActor [weak self] in
                     self?.isTesting = false
                     self?.status = "CPU/Metal self-test passed on this device."
