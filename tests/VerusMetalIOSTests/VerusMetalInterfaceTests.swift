@@ -51,5 +51,11 @@ final class VerusMetalInterfaceTests: XCTestCase {
             app.swipeUp()
         }
         XCTAssertTrue(selfTestButton.isHittable, "Overview content should remain reachable on compact-height iPhones.")
+        selfTestButton.tap()
+        let selfTestPassed = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "self-tests passed")
+        ).firstMatch
+        XCTAssertTrue(selfTestPassed.waitForExistence(timeout: 30),
+                      "The on-device CPU/Metal self-test should complete successfully.")
     }
 }
