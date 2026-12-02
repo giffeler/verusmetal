@@ -7,6 +7,7 @@ options:
   bundleIdPrefix: dev.verusmetal
   deploymentTarget:
     macOS: "27.0"
+    iOS: "27.0"
   createIntermediateGroups: true
 settings:
   base:
@@ -64,6 +65,40 @@ targets:
         PRODUCT_NAME: verusmetal
         GENERATE_INFOPLIST_FILE: YES
         OTHER_LDFLAGS: "$(inherited) -lc++ -Wl,-sectcreate,__TEXT,__metallib,$(TARGET_BUILD_DIR)/default.metallib"
+  VerusMetalCoreIOS:
+    type: library.static
+    platform: iOS
+    sources:
+      - path: Sources/VerusMetalCore
+      - path: src/v22/cpu.cpp
+    settings:
+      base:
+        DEFINES_MODULE: YES
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/Sources/VerusMetalCore/Bridge.h
+        CLANG_CXX_LANGUAGE_STANDARD: c++20
+        MTL_LANGUAGE_REVISION: Metal40
+        OTHER_CPLUSPLUSFLAGS: "$(inherited) -std=c++20"
+  VerusMetalIOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/VerusMetalIOS
+      - path: Sources/verusmetal/MiningCoordinator.swift
+      - path: Sources/verusmetal/SearchStatistics.swift
+    dependencies:
+      - target: VerusMetalCoreIOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.verusmetal.ios
+        PRODUCT_NAME: VerusMetal
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: VerusMetal
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+        OTHER_LDFLAGS: "$(inherited) -lc++ -Wl,-sectcreate,__TEXT,__metallib,$(TARGET_BUILD_DIR)/default.metallib"
   VerusMetalTests:
     type: bundle.unit-test
     platform: macOS
@@ -80,6 +115,10 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         OTHER_LDFLAGS: "$(inherited) -lc++ -Wl,-sectcreate,__TEXT,__metallib,$(TARGET_BUILD_DIR)/default.metallib"
+  VerusMetalIOS:
+    build:
+      targets:
+        VerusMetalIOS: all
 schemes:
   VerusMetal:
     build:
