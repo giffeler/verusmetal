@@ -70,6 +70,7 @@ final class MiningCoordinator: @unchecked Sendable {
     private var registeredWorkerCount: Int?
     private var authorized = false
     private var stopped = false
+    private var finished = false
     private var reconnectAttempt = 0
     private var reconnectGeneration: UInt64 = 0
     private var reconnectWorkItem: DispatchWorkItem?
@@ -269,7 +270,13 @@ final class MiningCoordinator: @unchecked Sendable {
         client?.disconnect()
     }
     func finish(failed: Bool = false) {
-        stop(); stats.update { $0.state = failed ? .failed : .stopped }
+        condition.lock()
+        guard !finished else { condition.unlock(); return }
+        finished = true
+        condition.unlock()
+
+        stop()
+        stats.update { $0.state = failed ? .failed : .stopped }
         recordTelemetry(kind: "final")
         emit("session_ended", stats.snapshot().telemetryFields(since: nil, batchSize: batchSize))
     }
