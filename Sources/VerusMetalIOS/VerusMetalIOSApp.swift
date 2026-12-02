@@ -925,7 +925,6 @@ private struct MiningScreen: View {
                             .frame(maxWidth: .infinity, minHeight: 46)
                     }
                     .accessibilityIdentifier("stopMiningButton")
-                    }
                 } else {
                     Button {
                         focusedField = nil
