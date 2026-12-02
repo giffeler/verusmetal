@@ -1,7 +1,7 @@
 # iOS build and device validation checklist
 
 The CI workflow first compiles the C++ hash core and Metal kernels for
-`arm64-apple-ios27.0`, then builds the native `VerusMetalIOS` application
+`arm64-apple-ios17.0`, then builds the native `VerusMetalIOS` application
 without signing.
 
 Before treating a release as usable, validate:
@@ -22,10 +22,14 @@ Before treating a release as usable, validate:
 - [ ] Overview, Mining and Settings tabs render correctly on the iPhone 12 mini.
 - [ ] Pool, wallet and password fields support touch, keyboard navigation and
       keyboard dismissal without obscuring the start/stop controls.
-- [ ] CPU worker choices are clamped to the device-reported processor count and
-      GPU-only mode remains available.
-- [ ] Worker-count and GPU-batch settings persist across relaunch and are locked
-      while mining is active.
+- [ ] CPU worker choices are clamped to the device-reported processor count, one
+      processor is reserved for the system/UI, and GPU-only mode remains available.
+- [ ] Eco, Balanced, High Performance and Custom profiles persist across relaunch;
+      worker-count and GPU-batch settings are locked while mining is active.
+- [ ] Thermal and Low Power Mode throttling preserve complete CPU/GPU nonce
+      residue-class coverage without duplicates or skipped ranges.
+- [ ] Verify the model identifier, logical processor count and Metal capability
+      fields on each supported device; do not infer physical GPU core count.
 - [ ] CPU/GPU hashrate and share counters update without freezing scrolling or
       blocking touch input.
 - [ ] A real pool reports accepted shares; submitted shares alone are not proof.
