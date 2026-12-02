@@ -126,7 +126,7 @@ final class MiningCoordinator: @unchecked Sendable {
         case .job(let incoming):
             let wasMining = authorized && job != nil
             job = incoming; reconnectAttempt = 0
-            stats.update { $0.jobID = incoming.id; $0.jobs += 1; if authorized { $0.state = .mining } }
+            stats.update { $0.jobID = incoming.id; $0.jobGeneration = incoming.generation; $0.jobs += 1; if authorized { $0.state = .mining } }
             if authorized && !wasMining { onStartupStatus(nil) }
             emit("job_received", ["job":incoming.id, "generation":String(incoming.generation),
                                   "target_hex":incoming.target.bigEndianBytes.hex,
