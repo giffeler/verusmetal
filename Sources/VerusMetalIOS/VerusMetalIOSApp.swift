@@ -23,6 +23,8 @@ final class IOSMinerController: ObservableObject {
     @Published private(set) var status = "Ready"
     @Published private(set) var isRunning = false
     @Published private(set) var isTesting = false
+    @Published private(set) var batteryLevel: Float = -1
+    @Published private(set) var batteryState = "Unknown"
 
     private var statistics: StatisticsStore?
     private var coordinator: MiningCoordinator?
@@ -39,6 +41,8 @@ final class IOSMinerController: ObservableObject {
             return
         }
 
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        refreshBattery()
         let maximumWorkers = min(4, max(0, ProcessInfo.processInfo.activeProcessorCount - 1))
         let workerCount = min(max(0, requestedWorkers), maximumWorkers)
         let batchSize = [128, 256, 512, 1024].contains(requestedBatch) ? requestedBatch : 512
@@ -205,6 +209,7 @@ final class IOSMinerController: ObservableObject {
     }
 
     private func refresh() {
+        refreshBattery()
         guard let statistics else { return }
         snapshot = statistics.snapshot()
         if isRunning && snapshot.thermalState >= ProcessInfo.ThermalState.serious.rawValue {
@@ -223,6 +228,18 @@ final class IOSMinerController: ObservableObject {
         case .disconnected: status = "Disconnected: \(snapshot.lastError ?? "reconnecting")"
         case .stopped: status = "Mining stopped."; finishUI()
         case .failed: status = "Mining failed: \(snapshot.lastError ?? "unknown error")"; finishUI()
+        }
+    }
+
+    private func refreshBattery() {
+        let device = UIDevice.current
+        batteryLevel = device.batteryLevel
+        switch device.batteryState {
+        case .charging: batteryState = "Charging"
+        case .full: batteryState = "Full"
+        case .unplugged: batteryState = "On battery"
+        case .unknown: batteryState = "Unknown"
+        @unknown default: batteryState = "Unknown"
         }
     }
 
@@ -375,7 +392,9 @@ private struct MinerRootView: View {
                 SettingsScreen(cpuWorkers: $cpuWorkers,
                                gpuBatchSize: $gpuBatchSize,
                                maximumWorkers: maximumWorkers,
-                               isMining: miner.isRunning)
+                               isMining: miner.isRunning,
+                               batteryLevel: miner.batteryLevel,
+                               batteryState: miner.batteryState)
             }
             .tabItem { Label("Settings", systemImage: "slider.horizontal.3") }
             .tag(MinerTab.settings)
@@ -583,6 +602,8 @@ private struct SettingsScreen: View {
     @Binding var gpuBatchSize: Int
     let maximumWorkers: Int
     let isMining: Bool
+    let batteryLevel: Float
+    let batteryState: String
 
     var body: some View {
         Form {
@@ -615,6 +636,9 @@ private struct SettingsScreen: View {
             Section("Device safety") {
                 LabeledContent("Model", value: UIDevice.current.model)
                 LabeledContent("Thermal state", value: thermalDescription)
+                LabeledContent("Battery level",
+                               value: batteryLevel >= 0 ? "\(Int(batteryLevel * 100))%" : "Unavailable")
+                LabeledContent("Battery state", value: batteryState)
                 LabeledContent("Low Power Mode",
                                value: ProcessInfo.processInfo.isLowPowerModeEnabled ? "On" : "Off")
                 Text("The miner stops at serious thermal pressure and whenever iOS backgrounds the app.")
