@@ -83,6 +83,7 @@ final class IOSMinerController: ObservableObject {
                 coordinator?.handle(event)
             }
             coordinator.configure(client: client)
+            coordinator.registerWorkers(workerCount + 1)
             self.statistics = stats
             self.coordinator = coordinator
             isRunning = true
@@ -95,6 +96,11 @@ final class IOSMinerController: ObservableObject {
             // All workers use the same stride, so no nonce is searched twice.
             let stride = UInt64(workerCount + 1)
             DispatchQueue.global(qos: .userInitiated).async {
+                defer {
+                    coordinator.workerDidExit(
+                        workerID: workerCount, participantCount: workerCount + 1
+                    )
+                }
                 Self.runMetalWorker(stats: stats, coordinator: coordinator,
                                     batchSize: batchSize, workerIndex: workerCount,
                                     stride: stride, runtime: runtime)
@@ -102,6 +108,11 @@ final class IOSMinerController: ObservableObject {
             if workerCount > 0 {
                 for index in 0..<workerCount {
                     DispatchQueue.global(qos: .utility).async {
+                        defer {
+                            coordinator.workerDidExit(
+                                workerID: index, participantCount: workerCount + 1
+                            )
+                        }
                         Self.runCPUWorker(stats: stats, coordinator: coordinator,
                                           workerIndex: index, stride: stride, runtime: runtime)
                     }
@@ -119,8 +130,6 @@ final class IOSMinerController: ObservableObject {
         isRunning = false
         UIApplication.shared.isIdleTimerDisabled = false
         status = "Mining stopped."
-        refreshTimer?.invalidate()
-        refreshTimer = nil
         if let statistics { snapshot = statistics.snapshot() }
     }
 
@@ -130,8 +139,6 @@ final class IOSMinerController: ObservableObject {
         isRunning = false
         UIApplication.shared.isIdleTimerDisabled = false
         status = "Mining stopped because iOS moved the app to the background."
-        refreshTimer?.invalidate()
-        refreshTimer = nil
         if let statistics { snapshot = statistics.snapshot() }
     }
 
@@ -236,6 +243,10 @@ final class IOSMinerController: ObservableObject {
         refreshBattery()
         guard let statistics else { return }
         snapshot = statistics.snapshot()
+        if !isRunning {
+            if snapshot.state == .stopped || snapshot.state == .failed { finishUI() }
+            return
+        }
         if isRunning {
             let thermal = ProcessInfo.processInfo.thermalState
             if thermal == .serious || thermal == .critical {
@@ -244,8 +255,6 @@ final class IOSMinerController: ObservableObject {
                 UIApplication.shared.isIdleTimerDisabled = false
                 status = "Mining stopped to protect the iPhone from thermal pressure."
                 snapshot = statistics.snapshot()
-                refreshTimer?.invalidate()
-                refreshTimer = nil
                 return
             }
 
