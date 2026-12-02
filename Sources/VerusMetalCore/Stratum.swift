@@ -142,12 +142,12 @@ public final class VerusStratumClient: @unchecked Sendable {
     }
 
     public func disconnect() {
-        queue.async {
-            self.cancelCurrentConnection()
-            self.buffer.removeAll(keepingCapacity: true)
-            self.authorized = false
-            self.abandonPendingShares()
-            self.generation &+= 1
+        onQueue {
+            cancelCurrentConnection()
+            buffer.removeAll(keepingCapacity: true)
+            authorized = false
+            abandonPendingShares()
+            generation &+= 1
         }
     }
 
