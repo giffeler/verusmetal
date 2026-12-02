@@ -307,10 +307,8 @@ final class IOSMinerController: ObservableObject {
             var generation: UInt64?
 
             while !coordinator.isStopped {
-                guard runtime.shouldRunCPUWorker(workerIndex) else {
-                    Thread.sleep(forTimeInterval: 0.2)
-                    continue
-                }
+                let workerDelay = runtime.cpuWorkerDelay(workerIndex)
+                if workerDelay > 0 { Thread.sleep(forTimeInterval: workerDelay) }
                 guard let job = coordinator.nextWork(workerID: workerIndex, participantCount: Int(stride)) else {
                     Thread.sleep(forTimeInterval: 0.05)
                     continue
@@ -410,6 +408,7 @@ private enum PerformanceProfile: String, CaseIterable, Identifiable {
     case eco
     case balanced
     case high
+    case custom
 
     var id: String { rawValue }
     var title: String {
@@ -417,6 +416,7 @@ private enum PerformanceProfile: String, CaseIterable, Identifiable {
         case .eco: "Eco"
         case .balanced: "Balanced"
         case .high: "High Performance"
+        case .custom: "Custom"
         }
     }
 }
@@ -467,9 +467,11 @@ private final class MiningRuntimePolicy: @unchecked Sendable {
         lock.unlock()
     }
 
-    func shouldRunCPUWorker(_ index: Int) -> Bool {
+    /// Throttled workers still advance their nonce residue classes, so thermal
+    /// policy never creates holes in the combined CPU/GPU nonce coverage.
+    func cpuWorkerDelay(_ index: Int) -> TimeInterval {
         lock.lock(); defer { lock.unlock() }
-        return index < cpuLimit
+        return index < cpuLimit ? 0 : 0.05
     }
 
     var currentGPUBatchLimit: Int {
@@ -543,6 +545,8 @@ private struct MinerRootView: View {
             case .high:
                 cpuWorkers = maximumWorkers
                 gpuBatchSize = 1024
+            case .custom:
+                break
             }
         }
     }
@@ -770,7 +774,10 @@ private struct SettingsScreen: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("CPU performance") {
-                Picker("CPU worker threads", selection: $cpuWorkers) {
+                Picker("CPU worker threads", selection: Binding(
+                    get: { cpuWorkers },
+                    set: { cpuWorkers = $0; performanceProfileRaw = PerformanceProfile.custom.rawValue }
+                )) {
                     Text("GPU only").tag(0)
                     if maximumWorkers > 0 {
                         ForEach(1...maximumWorkers, id: \.self) { count in
@@ -794,7 +801,10 @@ private struct SettingsScreen: View {
                                value: hardware.gpuMaximumThreadsPerThreadgroup > 0 ? "\(hardware.gpuMaximumThreadsPerThreadgroup)" : "Unavailable")
                 LabeledContent("Recommended GPU working set",
                                value: ByteCountFormatter.string(fromByteCount: Int64(clamping: hardware.recommendedGPUWorkingSetBytes), countStyle: .memory))
-                Picker("GPU batch size", selection: $gpuBatchSize) {
+                Picker("GPU batch size", selection: Binding(
+                    get: { gpuBatchSize },
+                    set: { gpuBatchSize = $0; performanceProfileRaw = PerformanceProfile.custom.rawValue }
+                )) {
                     Text("128 · Coolest").tag(128)
                     Text("256 · Balanced").tag(256)
                     Text("512 · Faster batches").tag(512)
