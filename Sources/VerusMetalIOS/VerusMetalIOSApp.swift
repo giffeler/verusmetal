@@ -70,6 +70,7 @@ final class IOSMinerController: ObservableObject {
             // This conservative starting point avoids the original 256 MiB allocation.
             DispatchQueue.global(qos: .userInitiated).async {
                 Self.runMiner(stats: stats, coordinator: coordinator, batchSize: 512)
+                Self.runCPUMiner(stats: stats, coordinator: coordinator)
             }
         } catch {
             status = error.localizedDescription
@@ -179,24 +180,33 @@ final class IOSMinerController: ObservableObject {
             let solver = try MetalVerusSolver(batchSize: batchSize)
             stats.update { $0.device = solver.device.name }
             var accumulator = SearchStatisticsAccumulator()
-            var nonceSequence = NonceSequence(start: 0, maximum: .max)
-            var noncePrefix: [UInt8]?
+            var nonceSequence = NonceSequence(start: 1, maximum: .max, stride: 2)
+            var nonceGeneration: UInt64?
 
             while !coordinator.isStopped {
                 guard let job = coordinator.nextWork() else { continue }
-                if noncePrefix != job.extraNoncePrefix {
-                    let start = job.maximumNonce < UInt64(batchSize - 1)
-                        ? 0
-                        : UInt64.random(in: 0...(job.maximumNonce / 2))
-                    nonceSequence = NonceSequence(start: start, maximum: job.maximumNonce)
-                    noncePrefix = job.extraNoncePrefix
+                if nonceGeneration != job.generation {
+                    nonceSequence = NonceSequence(start: 1, maximum: job.maximumNonce, stride: 2)
+                    nonceGeneration = job.generation
                 }
 
-                let count = job.maximumNonce < UInt64(batchSize - 1)
-                    ? Int(job.maximumNonce + 1)
-                    : batchSize
-                let firstNonce = try nonceSequence.take(count)
-                let batch = try solver.search(job: job, firstNonce: firstNonce, count: count)
+                var count = batchSize
+                let firstNonce: UInt64
+                do {
+                    firstNonce = try nonceSequence.take(count)
+                } catch {
+                    count = 1
+                    do {
+                        firstNonce = try nonceSequence.take(count)
+                    } catch {
+                        while coordinator.isCurrent(job) && !coordinator.isStopped {
+                            Thread.sleep(forTimeInterval: 0.2)
+                        }
+                        continue
+                    }
+                }
+                let batch = try solver.search(job: job, firstNonce: firstNonce,
+                                              count: count, nonceStep: 2)
                 accumulator.append(batch)?.record(in: stats)
                 for candidate in batch.candidates {
                     try coordinator.submit(candidate, for: job)
@@ -204,6 +214,61 @@ final class IOSMinerController: ObservableObject {
             }
             accumulator.flush()?.record(in: stats)
             coordinator.finish()
+        } catch {
+            stats.update {
+                $0.lastError = error.localizedDescription
+                $0.state = .failed
+            }
+            coordinator.finish(failed: true)
+        }
+    }
+
+    /// One conservative CPU worker searches even nonces while Metal searches odd nonces.
+    /// The two sequences are disjoint for every job generation.
+    nonisolated private static func runCPUMiner(
+        stats: StatisticsStore,
+        coordinator: MiningCoordinator
+    ) {
+        do {
+            var nonceSequence = NonceSequence(start: 0, maximum: .max, stride: 2)
+            var nonceGeneration: UInt64?
+
+            while !coordinator.isStopped {
+                guard let job = coordinator.nextWork() else { continue }
+                if nonceGeneration != job.generation {
+                    nonceSequence = NonceSequence(start: 0, maximum: job.maximumNonce, stride: 2)
+                    nonceGeneration = job.generation
+                }
+
+                let nonce: UInt64
+                do {
+                    nonce = try nonceSequence.take(1)
+                } catch {
+                    while coordinator.isCurrent(job) && !coordinator.isStopped {
+                        Thread.sleep(forTimeInterval: 0.2)
+                    }
+                    continue
+                }
+
+                let started = ProcessInfo.processInfo.systemUptime
+                let digest = VerusHash.digest(try job.input(nonce: nonce))
+                let elapsed = max(0.000001, ProcessInfo.processInfo.systemUptime - started)
+                stats.update {
+                    $0.cpuNonces += 1
+                    let sampleRate = 1.0 / elapsed
+                    $0.cpuHashrate = $0.cpuHashrate == 0
+                        ? sampleRate
+                        : ($0.cpuHashrate * 0.8 + sampleRate * 0.2)
+                }
+
+                if VerusHash.meetsTarget(digest, job.target) {
+                    try coordinator.submit(
+                        Candidate(nonce: nonce, digest: digest),
+                        for: job,
+                        alreadyVerifiedByCPU: true
+                    )
+                }
+            }
         } catch {
             stats.update {
                 $0.lastError = error.localizedDescription
@@ -247,7 +312,9 @@ struct ContentView: View {
                 Section("Miner status") {
                     Text(miner.status)
                     LabeledContent("GPU", value: miner.snapshot.device.isEmpty ? "Not initialized" : miner.snapshot.device)
-                    LabeledContent("Hash rate", value: String(format: "%.3f MH/s", miner.snapshot.hashrate / 1_000_000))
+                    LabeledContent("GPU hash rate", value: String(format: "%.3f MH/s", miner.snapshot.hashrate / 1_000_000))
+                    LabeledContent("CPU hash rate", value: String(format: "%.1f H/s", miner.snapshot.cpuHashrate))
+                    LabeledContent("CPU hashes", value: String(miner.snapshot.cpuNonces))
                     LabeledContent("Accepted shares", value: String(miner.snapshot.accepted))
                     LabeledContent("Rejected shares", value: String(miner.snapshot.rejected))
                     LabeledContent("Submitted shares", value: String(miner.snapshot.submitted))
@@ -268,7 +335,7 @@ struct ContentView: View {
                 }
 
                 Section {
-                    Text("GPU performs nonce search; CPU verifies candidate shares before submission. CPU-side parallel nonce mining is not implemented in this build.")
+                    Text("GPU searches odd nonces while one CPU worker searches even nonces. CPU verifies GPU-found candidates; CPU-found candidates are checked against the share target before submission.")
                     Text("Mining runs only while this app stays in the foreground. iOS may suspend GPU work after the app is backgrounded.")
                 }
                 .font(.footnote)
