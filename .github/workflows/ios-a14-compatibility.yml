@@ -1,0 +1,55 @@
+name: iOS A14 compatibility probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "ios/**"
+    paths:
+      - "Sources/VerusMetalCore/MiningKernels.metal"
+      - "src/v22/**"
+      - ".github/workflows/ios-a14-compatibility.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  compile-native-components:
+    runs-on: macos-26
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Report Apple toolchain
+        run: |
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Compile VerusHash CPU core for arm64 iOS
+        run: |
+          mkdir -p build/ios-probe
+          xcrun --sdk iphoneos clang++ \
+            -target arm64-apple-ios15.0 \
+            -std=c++20 -O3 -Wall -Wextra -Werror \
+            -Isrc/v22 \
+            -c src/v22/cpu.cpp \
+            -o build/ios-probe/verus-cpu.o
+
+      - name: Compile Metal kernels for iOS
+        run: |
+          xcrun --sdk iphoneos metal \
+            -I src/v22 \
+            -c Sources/VerusMetalCore/MiningKernels.metal \
+            -o build/ios-probe/verus-kernels.air
+          xcrun --sdk iphoneos metallib \
+            build/ios-probe/verus-kernels.air \
+            -o build/ios-probe/verus-kernels.metallib
+
+      - name: Preserve probe outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-a14-native-compile-probe
+          path: build/ios-probe/
+          if-no-files-found: error
+          retention-days: 7
