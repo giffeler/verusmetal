@@ -45,7 +45,7 @@ final class IOSMinerController: ObservableObject {
 
         do {
             let stats = StatisticsStore()
-            let writer = JSONLEventWriter(path: nil)
+            let writer = JSONLEventWriter(path: Self.makeEventLogPath())
             let coordinator = MiningCoordinator(
                 stats: stats, writer: writer, batchSize: batchSize,
                 telemetryInterval: 30, onMessage: { _ in },
@@ -163,6 +163,37 @@ final class IOSMinerController: ObservableObject {
                     self?.status = "Self-test failed: \(message)"
                 }
             }
+        }
+    }
+
+    private static func makeEventLogPath() -> String? {
+        let fileManager = FileManager.default
+        do {
+            let directory = try fileManager.url(
+                for: .documentDirectory, in: .userDomainMask,
+                appropriateFor: nil, create: true
+            ).appendingPathComponent("MiningLogs", isDirectory: true)
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+
+            let files = try fileManager.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: [.creationDateKey],
+                options: [.skipsHiddenFiles]
+            ).filter { $0.pathExtension == "jsonl" }
+            let ordered = files.sorted {
+                let left = (try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+                let right = (try? $1.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+                return left < right
+            }
+            for oldFile in ordered.prefix(max(0, ordered.count - 4)) {
+                try? fileManager.removeItem(at: oldFile)
+            }
+
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let filename = "session-\(formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-")).jsonl"
+            return directory.appendingPathComponent(filename).path
+        } catch {
+            return nil
         }
     }
 
