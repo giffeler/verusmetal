@@ -364,12 +364,16 @@ final class IOSMinerController: ObservableObject {
             var sequence = NonceSequence(start: firstNonce, maximum: .max, stride: stride)
             var generation: UInt64?
             var preparedHash: PreparedVerusHash?
-            var hashes: UInt64 = 0
+            var targetBytes: [UInt8] = []
+            var unreportedHashes: UInt64 = 0
             var sampleStart = ProcessInfo.processInfo.systemUptime
             var publishedRate = 0.0
 
             defer {
-                stats.update { $0.cpuHashrate = max(0, $0.cpuHashrate - publishedRate) }
+                stats.update {
+                    $0.cpuNonces += unreportedHashes
+                    $0.cpuHashrate = max(0, $0.cpuHashrate - publishedRate)
+                }
             }
 
             while !coordinator.isStopped {
@@ -386,6 +390,7 @@ final class IOSMinerController: ObservableObject {
                         input: job.hashInput, nonceOffset: job.nonceOffset,
                         nonceBytes: job.nonceBytes
                     )
+                    targetBytes = job.target.bigEndianBytes
                     generation = job.generation
                 }
                 let nonce: UInt64
@@ -400,19 +405,24 @@ final class IOSMinerController: ObservableObject {
                 guard let preparedHash else {
                     throw VerusError.invalid("CPU hash state was not prepared for the current job.")
                 }
-                let digest = try preparedHash.digest(nonce: nonce)
-                hashes += 1
-                stats.update { $0.cpuNonces += 1 }
+                let matchingDigest = try preparedHash.digestIfMeetsTarget(
+                    nonce: nonce, targetBigEndian: targetBytes
+                )
+                unreportedHashes += 1
                 let now = ProcessInfo.processInfo.systemUptime
                 let elapsed = now - sampleStart
                 if elapsed >= 1 {
-                    let newRate = Double(hashes) / elapsed
-                    stats.update { $0.cpuHashrate = max(0, $0.cpuHashrate + newRate - publishedRate) }
+                    let intervalHashes = unreportedHashes
+                    let newRate = Double(intervalHashes) / elapsed
+                    stats.update {
+                        $0.cpuNonces += intervalHashes
+                        $0.cpuHashrate = max(0, $0.cpuHashrate + newRate - publishedRate)
+                    }
                     publishedRate = newRate
-                    hashes = 0
+                    unreportedHashes = 0
                     sampleStart = now
                 }
-                if VerusHash.meetsTarget(digest, job.target) {
+                if let digest = matchingDigest {
                     try coordinator.submit(
                         Candidate(nonce: nonce, digest: digest),
                         for: job, alreadyVerifiedByCPU: true
