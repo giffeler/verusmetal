@@ -70,6 +70,17 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+      - name: Build iOS Simulator app
+        run: |
+          xcodebuild \
+            -project VerusMetal.xcodeproj \
+            -scheme VerusMetalIOS \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/ios-simulator-derived \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
       - name: Package unsigned IPA
         run: |
           APP_PATH="build/ios-derived/Build/Products/Debug-iphoneos/VerusMetal.app"
@@ -88,6 +99,7 @@ jobs:
           path: |
             build/ios-probe/
             build/ios-derived/Build/Products/Debug-iphoneos/VerusMetal.app
+            build/ios-simulator-derived/Build/Products/Debug-iphonesimulator/VerusMetal.app
             build/VerusMetal-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
