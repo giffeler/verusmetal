@@ -525,7 +525,10 @@ private struct DeviceHardwareProfile {
             logicalCPUCount: logicalCPUCount,
             activeCPUCount: activeCPUCount,
             // Leave one currently active processor available for iOS scheduling and UI work.
-            maximumCPUWorkerThreads: max(0, activeCPUCount - 1),
+            maximumCPUWorkerThreads: HardwareConcurrencyPolicy.maximumCPUWorkerThreads(
+                logicalProcessorCount: logicalCPUCount,
+                activeProcessorCount: activeCPUCount
+            ),
             gpuName: gpu?.name ?? "Metal unavailable",
             gpuMaximumThreadsPerThreadgroup: gpu.map { Int($0.maxThreadsPerThreadgroup.width) } ?? 0,
             recommendedGPUWorkingSetBytes: gpu?.recommendedMaxWorkingSetSize ?? 0
