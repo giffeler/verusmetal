@@ -1,5 +1,9 @@
 import Foundation
+#if canImport(VerusMetalCoreIOS)
+import VerusMetalCoreIOS
+#else
 import VerusMetalCore
+#endif
 
 protocol MiningStratumClient: AnyObject, Sendable {
     func connect()
