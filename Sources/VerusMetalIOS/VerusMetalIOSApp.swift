@@ -213,7 +213,10 @@ final class IOSMinerController: ObservableObject {
             var generation: UInt64?
 
             while !coordinator.isStopped {
-                guard let job = coordinator.nextWork() else { continue }
+                guard let job = coordinator.nextWork() else {
+                    Thread.sleep(forTimeInterval: 0.05)
+                    continue
+                }
                 if generation != job.generation {
                     sequence = NonceSequence(start: UInt64(workerIndex),
                                               maximum: job.maximumNonce, stride: stride)
@@ -264,7 +267,10 @@ final class IOSMinerController: ObservableObject {
             }
 
             while !coordinator.isStopped {
-                guard let job = coordinator.nextWork() else { continue }
+                guard let job = coordinator.nextWork() else {
+                    Thread.sleep(forTimeInterval: 0.05)
+                    continue
+                }
                 if generation != job.generation {
                     sequence = NonceSequence(start: firstNonce, maximum: job.maximumNonce,
                                              stride: stride)
