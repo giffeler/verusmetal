@@ -102,7 +102,7 @@ import VerusMetalCore
     group.enter()
     DispatchQueue.global().async {
         let work = coordinator.nextWork(workerID: 1, participantCount: 2)
-        result.withLock { $0 = (work == nil) }
+        result.withLock { $0 = (work.map { _ in false } ?? true) }
         group.leave()
     }
 
