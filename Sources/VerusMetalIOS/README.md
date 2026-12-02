@@ -23,3 +23,7 @@ xcodebuild -project VerusMetal.xcodeproj -scheme VerusMetalIOS \
 A successful compile is not a device-runtime validation. Metal correctness,
 memory pressure, thermal behavior, Stratum integration and accepted pool
 shares must be checked separately on supported hardware.
+
+Before configuring a pool, use **Run GPU self-test** in the app. It compares a
+deterministic CPU digest with one Metal dispatch on the current device. Mining
+stops automatically if iOS reports serious or critical thermal pressure.
