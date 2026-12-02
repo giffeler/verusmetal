@@ -255,21 +255,17 @@ final class IOSMinerController: ObservableObject {
                     generation = job.generation
                     accumulator.flush()?.record(in: stats)
                 }
-                var count = batchSize
-                let first: UInt64
-                do { first = try sequence.take(count) }
-                catch {
-                    count = 1
-                    do { first = try sequence.take(count) }
-                    catch {
-                        while coordinator.isCurrent(job) && !coordinator.isStopped {
-                            Thread.sleep(forTimeInterval: 0.1)
-                        }
-                        continue
+                let allocation: (first: UInt64, count: Int)
+                do {
+                    allocation = try sequence.takeUpTo(batchSize)
+                } catch {
+                    while coordinator.isCurrent(job) && !coordinator.isStopped {
+                        Thread.sleep(forTimeInterval: 0.1)
                     }
+                    continue
                 }
-                let batch = try solver.search(job: job, firstNonce: first,
-                                              count: count, nonceStep: stride)
+                let batch = try solver.search(job: job, firstNonce: allocation.first,
+                                              count: allocation.count, nonceStep: stride)
                 accumulator.append(batch)?.record(in: stats)
                 for candidate in batch.candidates {
                     try coordinator.submit(candidate, for: job)
