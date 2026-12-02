@@ -26,3 +26,13 @@ import Testing
         try sequence.take(1)
     }
 }
+
+@Test func partialBatchUsesAllRemainingNonces() throws {
+    var sequence = NonceSequence(start: 1, maximum: 7, stride: 2)
+    let batch = try sequence.takeUpTo(10)
+    #expect(batch.first == 1)
+    #expect(batch.count == 4)
+    #expect(throws: VerusError.self) {
+        try sequence.takeUpTo(1)
+    }
+}
