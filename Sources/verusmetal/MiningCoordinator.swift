@@ -68,6 +68,7 @@ final class MiningCoordinator: @unchecked Sendable {
     private var workerGenerations: [Int: UInt64] = [:]
     private var pendingShareIDs = Set<Int>()
     private var registeredWorkerCount: Int?
+    private var exitedWorkerIDs = Set<Int>()
     private var authorized = false
     private var stopped = false
     private var finished = false
@@ -223,7 +224,7 @@ final class MiningCoordinator: @unchecked Sendable {
                 condition.broadcast()
             }
             let allWorkersReady = (0..<participantCount).allSatisfy {
-                workerGenerations[$0] == current.generation
+                exitedWorkerIDs.contains($0) || workerGenerations[$0] == current.generation
             }
             if allWorkersReady, job?.generation == current.generation {
                 return current
@@ -231,6 +232,37 @@ final class MiningCoordinator: @unchecked Sendable {
             _ = condition.wait(until: Date().addingTimeInterval(0.2))
         }
         return nil
+    }
+
+    /// Removes a worker from future generation rendezvous without stopping healthy peers.
+    /// A failed worker is isolated; the session fails only after every participant exits.
+    func workerDidExit(workerID: Int, participantCount: Int, error: String? = nil) {
+        guard participantCount > 0, (0..<participantCount).contains(workerID) else { return }
+        condition.lock()
+        if let registeredWorkerCount, registeredWorkerCount != participantCount {
+            condition.unlock()
+            return
+        }
+        registeredWorkerCount = participantCount
+        if exitedWorkerIDs.insert(workerID).inserted {
+            workerGenerations.removeValue(forKey: workerID)
+            if let error {
+                stats.update { $0.lastError = error }
+                emit("worker_failed", ["worker_id": String(workerID), "reason": error])
+            } else {
+                emit("worker_exited", ["worker_id": String(workerID)])
+            }
+            condition.broadcast()
+        }
+        let allWorkersExited = !stopped && exitedWorkerIDs.count == participantCount
+        condition.unlock()
+
+        if allWorkersExited {
+            stats.update {
+                if $0.lastError == nil { $0.lastError = "All mining workers exited unexpectedly." }
+            }
+            finish(failed: true)
+        }
     }
 
     var isStopped: Bool { condition.lock(); defer { condition.unlock() }; return stopped }
