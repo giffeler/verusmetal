@@ -791,7 +791,7 @@ private struct OverviewScreen: View {
                     .foregroundStyle(.secondary)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
 
                 VStack(alignment: .leading, spacing: 10) {
                     Label("On-chain wallet balance", systemImage: "wallet.pass")
@@ -810,7 +810,7 @@ private struct OverviewScreen: View {
                     Text("This is the public address's confirmed blockchain balance, not unpaid pool rewards. The address is queried over HTTPS; no private keys are sent.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                .padding(16).background(Color.secondary.opacity(0.08),
+                .padding(16).background(Color(uiColor: .secondarySystemBackground),
                                         in: RoundedRectangle(cornerRadius: 18))
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -826,7 +826,7 @@ private struct OverviewScreen: View {
                         LabeledContent("Last pool error", value: error)
                     }
                 }
-                .padding(16).background(Color.secondary.opacity(0.08),
+                .padding(16).background(Color(uiColor: .secondarySystemBackground),
                                         in: RoundedRectangle(cornerRadius: 18))
                 Button(action: onSelfTest) {
                     Label(miner.isTesting ? "Testing…" : "Run device self-test",
@@ -857,7 +857,7 @@ private struct MetricCard: View {
         }
         .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
         .padding(14)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
