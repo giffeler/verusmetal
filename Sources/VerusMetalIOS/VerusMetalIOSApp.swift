@@ -85,7 +85,7 @@ final class IOSMinerController: ObservableObject {
             }
             if workerCount > 0 {
                 for index in 0..<workerCount {
-                    DispatchQueue.global(qos: .userInitiated).async {
+                    DispatchQueue.global(qos: .utility).async {
                         Self.runCPUWorker(stats: stats, coordinator: coordinator,
                                           workerIndex: index, stride: stride)
                     }
