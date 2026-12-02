@@ -77,7 +77,7 @@ batches do more work per dispatch but reserve more memory and can increase heat.
 
 The app stops mining when iOS backgrounds it and when the thermal state reaches
 serious or critical. It keeps the display awake only while a session is active.
-Settings display the hardware model identifier, logical processor count, Metal GPU name, maximum threads per threadgroup, recommended GPU working set, battery level/state, Low Power Mode and thermal pressure. iOS does not expose a reliable public GPU-core count, so the app shows Metal threadgroup capacity and one GPU search worker instead of inventing a core count. At fair thermal pressure or Low Power Mode, the runtime reduces CPU throughput and GPU batch size; CPU workers still advance their assigned nonce ranges so throttling does not create coverage gaps. At serious or critical thermal pressure, the session stops.
+Settings display the hardware model identifier, logical processor count, Metal GPU name, maximum 1D threadgroup width, recommended GPU working set, battery level/state, Low Power Mode and thermal pressure. iOS does not expose a reliable public GPU-core count, so the app shows Metal threadgroup capacity and one GPU search worker instead of inventing a core count. At fair thermal pressure or Low Power Mode, the runtime reduces CPU throughput and GPU batch size; CPU workers still advance their assigned nonce ranges so throttling does not create coverage gaps. At serious or critical thermal pressure, the session stops.
 These are telemetry indicators; the app does not claim a guaranteed battery
 runtime or attempt to override iOS power management. Mining is foreground-only;
 no unrestricted background GPU operation is claimed.
