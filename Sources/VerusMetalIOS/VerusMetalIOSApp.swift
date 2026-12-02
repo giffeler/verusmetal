@@ -444,7 +444,7 @@ private struct OverviewScreen: View {
                     MetricCard(title: "Pool rejected", value: "\(miner.snapshot.rejected)",
                                icon: "xmark.circle")
                     MetricCard(title: "Pending replies",
-                               value: "\(max(0, Int(miner.snapshot.submitted) - Int(miner.snapshot.accepted) - Int(miner.snapshot.rejected)))",
+                               value: "\(miner.snapshot.pendingShares)",
                                icon: "hourglass")
                     MetricCard(title: "Stale candidates", value: "\(miner.snapshot.stale)",
                                icon: "clock.arrow.circlepath")
@@ -544,7 +544,8 @@ private struct MiningScreen: View {
                 LabeledContent("Pool accepted", value: "\(miner.snapshot.accepted)")
                 LabeledContent("Pool rejected", value: "\(miner.snapshot.rejected)")
                 LabeledContent("Awaiting pool reply",
-                               value: "\(max(0, Int(miner.snapshot.submitted) - Int(miner.snapshot.accepted) - Int(miner.snapshot.rejected)))")
+                               value: "\(miner.snapshot.pendingShares)")
+                LabeledContent("Abandoned shares", value: "\(miner.snapshot.abandonedShares)")
                 LabeledContent("Stale candidates", value: "\(miner.snapshot.stale)")
                 Text("Hashrate is a throughput metric, not proof of mining success. Only a positive pool response increments Pool accepted.")
                     .font(.footnote).foregroundStyle(.secondary)
