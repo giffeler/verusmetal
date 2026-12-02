@@ -9,6 +9,7 @@ public struct MinerSnapshot: Codable, Sendable {
     public var state = MinerState.connecting
     public var device = ""
     public var jobID: String?
+    public var jobGeneration: UInt64?
     public var jobs: UInt64 = 0
     public var nonces: UInt64 = 0
     public var dispatches: UInt64 = 0
