@@ -99,6 +99,18 @@ targets:
         SWIFT_STRICT_CONCURRENCY: complete
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         OTHER_LDFLAGS: "$(inherited) -lc++ -Wl,-sectcreate,__TEXT,__metallib,$(TARGET_BUILD_DIR)/default.metallib"
+  VerusMetalIOSTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: tests/VerusMetalIOSTests
+    dependencies:
+      - target: VerusMetalIOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.verusmetal.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: VerusMetalIOS
   VerusMetalTests:
     type: bundle.unit-test
     platform: macOS
@@ -120,6 +132,10 @@ schemes:
     build:
       targets:
         VerusMetalIOS: all
+    test:
+      config: Debug
+      targets:
+        - VerusMetalIOSTests
   VerusMetal:
     build:
       targets:
