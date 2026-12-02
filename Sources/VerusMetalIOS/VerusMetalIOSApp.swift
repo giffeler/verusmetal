@@ -469,15 +469,18 @@ private struct MiningScreen: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .keyboardType(.URL).textContentType(.URL)
                     .submitLabel(.next).focused($focusedField, equals: .pool)
+                    .onSubmit { focusedField = .wallet }
                     .accessibilityLabel("Mining pool address")
                 TextField("Verus transparent wallet address", text: $wallet)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .keyboardType(.asciiCapable).submitLabel(.next)
                     .focused($focusedField, equals: .wallet)
+                    .onSubmit { focusedField = .password }
                     .accessibilityLabel("Verus wallet address")
                 SecureField("Pool password", text: $password)
                     .textInputAutocapitalization(.never).submitLabel(.done)
                     .focused($focusedField, equals: .password)
+                    .onSubmit { focusedField = nil }
             }
             Section("Mining profile") {
                 LabeledContent("CPU workers", value: "\(cpuWorkers)")
@@ -534,8 +537,10 @@ private struct SettingsScreen: View {
             Section("CPU performance") {
                 Picker("CPU worker threads", selection: $cpuWorkers) {
                     Text("GPU only").tag(0)
-                    ForEach(1...max(1, maximumWorkers), id: \.self) { count in
-                        Text("\(count) worker\(count == 1 ? "" : "s")").tag(count)
+                    if maximumWorkers > 0 {
+                        ForEach(1...maximumWorkers, id: \.self) { count in
+                            Text("\(count) worker\(count == 1 ? "" : "s")").tag(count)
+                        }
                     }
                 }
                 .disabled(isMining || maximumWorkers == 0)
