@@ -485,6 +485,7 @@ final class IOSMinerController: ObservableObject {
 
 private enum PerformanceProfile: String, CaseIterable, Identifiable {
     case eco
+    case normal
     case balanced
     case high
     case custom
@@ -493,8 +494,9 @@ private enum PerformanceProfile: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .eco: "Eco"
+        case .normal: "Normal"
         case .balanced: "Balanced"
-        case .high: "High Performance"
+        case .high: "Maximum Performance"
         case .custom: "Custom"
         }
     }
@@ -633,9 +635,12 @@ private struct MinerRootView: View {
             case .eco:
                 cpuWorkers = 0
                 gpuBatchSize = 128
-            case .balanced:
+            case .normal:
                 cpuWorkers = min(1, maximumWorkers)
                 gpuBatchSize = 256
+            case .balanced:
+                cpuWorkers = maximumWorkers == 0 ? 0 : max(1, maximumWorkers / 2)
+                gpuBatchSize = 512
             case .high:
                 cpuWorkers = maximumWorkers
                 gpuBatchSize = 1024
@@ -867,7 +872,7 @@ private struct SettingsScreen: View {
                     }
                 }
                 .disabled(isMining)
-                Text("Eco reduces heat and power use. Balanced keeps one CPU worker where available. High Performance uses the device's maximum permitted CPU worker threads and the largest GPU batch.")
+                Text("Eco minimizes load. Normal uses a small CPU/GPU workload. Balanced uses about half of the available CPU worker budget. Maximum Performance uses the full permitted worker budget and largest GPU batch; thermal safeguards can still reduce or stop mining.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("CPU performance") {
