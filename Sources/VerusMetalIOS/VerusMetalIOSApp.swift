@@ -142,14 +142,17 @@ final class IOSMinerController: ObservableObject {
             while !coordinator.isStopped {
                 guard let job = coordinator.nextWork() else { continue }
                 if noncePrefix != job.extraNoncePrefix {
-                    let start = UInt64.random(in: 0...max(1, job.maximumNonce / 2))
+                    let start = job.maximumNonce < UInt64(batchSize - 1)
+                        ? 0
+                        : UInt64.random(in: 0...(job.maximumNonce / 2))
                     nonceSequence = NonceSequence(start: start, maximum: job.maximumNonce)
                     noncePrefix = job.extraNoncePrefix
                 }
 
-                let firstNonce = try nonceSequence.take(1)
-                let remaining = job.maximumNonce - firstNonce
-                let count = remaining >= UInt64(batchSize - 1) ? batchSize : Int(remaining + 1)
+                let count = job.maximumNonce < UInt64(batchSize - 1)
+                    ? Int(job.maximumNonce + 1)
+                    : batchSize
+                let firstNonce = try nonceSequence.take(count)
                 let batch = try solver.search(job: job, firstNonce: firstNonce, count: count)
                 accumulator.append(batch)?.record(in: stats)
                 for candidate in batch.candidates {
