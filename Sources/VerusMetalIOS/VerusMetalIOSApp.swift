@@ -439,6 +439,14 @@ final class IOSMinerController: ObservableObject {
                     while coordinator.isCurrent(job) && !coordinator.isStopped {
                         Thread.sleep(forTimeInterval: 0.1)
                     }
+                    let pendingHashes = unreportedHashes
+                    stats.update {
+                        $0.cpuNonces += pendingHashes
+                        $0.cpuHashrate = max(0, $0.cpuHashrate - publishedRate)
+                    }
+                    unreportedHashes = 0
+                    publishedRate = 0
+                    sampleStart = ProcessInfo.processInfo.systemUptime
                     currentJob = nil
                     continue
                 }
@@ -472,6 +480,14 @@ final class IOSMinerController: ObservableObject {
                     boundaryCheckCount = 0
                     if coordinator.isStopped { break }
                     if !coordinator.isCurrent(job) {
+                        let pendingHashes = unreportedHashes
+                        stats.update {
+                            $0.cpuNonces += pendingHashes
+                            $0.cpuHashrate = max(0, $0.cpuHashrate - publishedRate)
+                        }
+                        unreportedHashes = 0
+                        publishedRate = 0
+                        sampleStart = ProcessInfo.processInfo.systemUptime
                         currentJob = nil
                     }
                 }
