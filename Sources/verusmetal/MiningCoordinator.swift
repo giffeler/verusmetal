@@ -68,6 +68,7 @@ final class MiningCoordinator: @unchecked Sendable {
     private var workerGenerations: [Int: UInt64] = [:]
     private var pendingShareIDs = Set<Int>()
     private var registeredWorkerCount: Int?
+    private var exitedWorkerIDs = Set<Int>()
     private var authorized = false
     private var stopped = false
     private var finishRequested = false
@@ -243,15 +244,31 @@ final class MiningCoordinator: @unchecked Sendable {
     func workerDidExit(workerID: Int, participantCount: Int, error: String? = nil) {
         guard participantCount > 0, (0..<participantCount).contains(workerID) else { return }
         condition.lock()
-        let shouldFail = !stopped
-        if shouldFail {
-            let reason = error ?? "Mining worker \(workerID) exited unexpectedly."
-            stats.update { $0.lastError = reason }
-            emit("worker_failed", ["worker_id": String(workerID), "reason": reason])
+        if let registeredWorkerCount, registeredWorkerCount != participantCount {
+            condition.unlock()
+            return
         }
+        registeredWorkerCount = participantCount
+
+        let isNewExit = exitedWorkerIDs.insert(workerID).inserted
+        if isNewExit && activeWorkers > 0 { activeWorkers -= 1 }
+        let unexpectedExit = isNewExit && !finishRequested && !stopped
+        if unexpectedExit {
+            let reason = error ?? "Mining worker \(workerID) exited unexpectedly."
+            stats.update { if $0.lastError == nil { $0.lastError = reason } }
+            emit("worker_failed", ["worker_id": String(workerID), "reason": reason])
+        } else if isNewExit {
+            emit("worker_exited", ["worker_id": String(workerID)])
+        }
+
+        let shouldFinalize = finishStopCompleted && activeWorkers == 0 && !finalizationStarted
+        if shouldFinalize { finalizationStarted = true }
+        let finalFailure = finishFailed || unexpectedExit
+        condition.broadcast()
         condition.unlock()
 
-        if shouldFail { finish(failed: true) }
+        if unexpectedExit { finish(failed: true) }
+        if shouldFinalize { finalizeSession(failed: finalFailure) }
     }
 
     var isStopped: Bool { condition.lock(); defer { condition.unlock() }; return stopped }
