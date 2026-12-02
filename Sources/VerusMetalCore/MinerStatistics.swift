@@ -27,6 +27,8 @@ public struct MinerSnapshot: Codable, Sendable {
     public var thermalState = 0
     public var lowPowerMode = false
     public var lastError: String?
+
+    public init() {}
 }
 
 public final class StatisticsStore: Sendable {
