@@ -254,9 +254,8 @@ final class IOSMinerController: ObservableObject {
 
             let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
             if thermal == .fair || lowPower {
-                let reducedCPU = thermal == .fair
-                    ? min(configuredCPUWorkers, max(0, configuredCPUWorkers / 2))
-                    : min(configuredCPUWorkers, 1)
+                let reducedCPU = min(configuredCPUWorkers,
+                                          max(0, configuredCPUWorkers / 2))
                 runtimePolicy?.set(
                     cpuWorkerLimit: reducedCPU, gpuBatchLimit: 128,
                     gpuDelay: thermal == .fair ? 0.05 : 0.02
