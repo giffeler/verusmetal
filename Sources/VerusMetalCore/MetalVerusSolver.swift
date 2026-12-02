@@ -91,7 +91,11 @@ public final class MetalVerusSolver {
         let descriptor = MTLComputePipelineDescriptor()
         descriptor.computeFunction = library.makeFunction(name: "verus_search")
         descriptor.maxTotalThreadsPerThreadgroup = 128
-        descriptor.shaderValidation = validation ? .enabled : .disabled
+        // MTLComputePipelineDescriptor.shaderValidation is iOS 18+.
+        // Keep the device self-test usable on the iOS 17 deployment target.
+        if #available(iOS 18.0, macOS 15.0, *) {
+            descriptor.shaderValidation = validation ? .enabled : .disabled
+        }
         pipeline = try device.makeComputePipelineState(descriptor: descriptor, options: [], reflection: nil)
         descriptor.computeFunction = library.makeFunction(name: "verus_search_cached")
         cachedPipeline = try device.makeComputePipelineState(descriptor: descriptor, options: [], reflection: nil)
