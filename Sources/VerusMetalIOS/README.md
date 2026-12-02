@@ -54,15 +54,30 @@ directory. The app keeps the four most recent session logs and removes older
 logs when a new session starts. Wallet addresses and pool passwords are not
 written to event fields.
 
-The GPU batch picker offers 128, 256, 512 and 1024. Eco selects 128 and disables CPU worker threads; Balanced selects 256 and at most one CPU worker; High Performance selects 1024 and the device-derived maximum CPU worker threads. Manual edits switch the profile to Custom. On compact iPhones, begin
-with 128 or 256; larger batches reserve more scratch memory and may increase
-thermal pressure. CPU and GPU rates are reported separately.
+The GPU batch picker offers 128, 256, 512 and 1024. Eco selects 128 and disables CPU worker threads; Balanced selects 256 and at most one CPU worker; High Performance selects 1024 and the device-derived maximum CPU worker threads. Manual edits switch the profile to Custom. On compact iPhones, begin with 128 or 256; larger batches reserve more scratch memory and may increase thermal pressure. CPU and GPU rates are reported separately.
+
+## Memory and hot-loop optimization
+
+Each CPU worker owns one prepared hash state, one scratch area and one 32-byte
+output area (about 17.8 KiB of native buffers, plus its bounded job-input copy).
+The normal nonce loop compares the digest directly in that output buffer; it
+creates a Swift digest array only when a candidate meets the pool target.
+The non-cached C++ fallback uses a bounded 4 KiB stack buffer instead of
+allocating a heap vector for every nonce. CPU counters are published in batches
+rather than taking the statistics lock for every hash.
+
+For the standard Verus job's cached nonce-overlay path, the GPU scratch buffer
+is 8 KiB per dispatched nonce: about 2 MiB at batch 256 and 8 MiB at batch
+1024, plus small output, match and prepared-state buffers. These are bounded
+Metal shared-memory allocations, not a measurement of the app's total resident
+memory. The batch selector is the main memory/performance tradeoff; larger
+batches do more work per dispatch but reserve more memory and can increase heat.
 
 ## Lifecycle and safety
 
 The app stops mining when iOS backgrounds it and when the thermal state reaches
 serious or critical. It keeps the display awake only while a session is active.
-Settings display the hardware model identifier, processor count, Metal GPU name, SIMD execution width, maximum threads per threadgroup, recommended GPU working set, battery level/state, Low Power Mode and thermal pressure. iOS does not expose a reliable public GPU-core count, so GPU SIMD width and threadgroup capacity are shown instead of inventing a core count. At fair thermal pressure or Low Power Mode, the runtime reduces CPU throughput and GPU batch size; CPU workers still advance their assigned nonce ranges so throttling does not create coverage gaps. At serious or critical thermal pressure, the session stops.
+Settings display the hardware model identifier, logical processor count, Metal GPU name, maximum threads per threadgroup, recommended GPU working set, battery level/state, Low Power Mode and thermal pressure. iOS does not expose a reliable public GPU-core count, so the app shows Metal threadgroup capacity and one GPU search worker instead of inventing a core count. At fair thermal pressure or Low Power Mode, the runtime reduces CPU throughput and GPU batch size; CPU workers still advance their assigned nonce ranges so throttling does not create coverage gaps. At serious or critical thermal pressure, the session stops.
 These are telemetry indicators; the app does not claim a guaranteed battery
 runtime or attempt to override iOS power management. Mining is foreground-only;
 no unrestricted background GPU operation is claimed.
