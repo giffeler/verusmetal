@@ -349,6 +349,7 @@ final class IOSMinerController: ObservableObject {
             let firstNonce = UInt64(workerIndex)
             var sequence = NonceSequence(start: firstNonce, maximum: .max, stride: stride)
             var generation: UInt64?
+            var preparedHash: PreparedVerusHash?
             var hashes: UInt64 = 0
             var sampleStart = ProcessInfo.processInfo.systemUptime
             var publishedRate = 0.0
@@ -367,6 +368,10 @@ final class IOSMinerController: ObservableObject {
                 if generation != job.generation {
                     sequence = NonceSequence(start: firstNonce, maximum: job.maximumNonce,
                                              stride: stride)
+                    preparedHash = try PreparedVerusHash(
+                        input: job.hashInput, nonceOffset: job.nonceOffset,
+                        nonceBytes: job.nonceBytes
+                    )
                     generation = job.generation
                 }
                 let nonce: UInt64
@@ -378,7 +383,10 @@ final class IOSMinerController: ObservableObject {
                     continue
                 }
 
-                let digest = VerusHash.digest(try job.input(nonce: nonce))
+                guard let preparedHash else {
+                    throw VerusError.invalid("CPU hash state was not prepared for the current job.")
+                }
+                let digest = try preparedHash.digest(nonce: nonce)
                 hashes += 1
                 stats.update { $0.cpuNonces += 1 }
                 let now = ProcessInfo.processInfo.systemUptime
