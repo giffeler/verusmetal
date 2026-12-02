@@ -70,12 +70,24 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Preserve probe outputs
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="build/ios-derived/Build/Products/Debug-iphoneos/VerusMetal.app"
+          test -d "$APP_PATH"
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/VerusMetal.app
+          cd build/ipa
+          /usr/bin/zip -qry ../VerusMetal-unsigned.ipa Payload
+          cd ../..
+          test -s build/VerusMetal-unsigned.ipa
+
+      - name: Preserve probe outputs and unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: ios-a14-native-compile-probe
+          name: ios-a14-build-and-unsigned-ipa
           path: |
             build/ios-probe/
             build/ios-derived/Build/Products/Debug-iphoneos/VerusMetal.app
+            build/VerusMetal-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
