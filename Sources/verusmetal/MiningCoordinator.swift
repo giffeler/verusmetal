@@ -102,7 +102,7 @@ final class MiningCoordinator: @unchecked Sendable {
     }
     func start() {
         condition.lock(); defer { condition.unlock() }
-        guard !stopped else { return }
+        guard !stopped && !finishRequested else { return }
         emit("session_started", ["device": stats.snapshot().device, "batch_size": String(batchSize),
                                  "telemetry_interval_seconds": String(telemetryInterval)])
         recordTelemetryLocked(kind: "initial")
@@ -203,7 +203,9 @@ final class MiningCoordinator: @unchecked Sendable {
     }
     func nextWork() -> VerusStratumJob? {
         condition.lock(); defer { condition.unlock() }
-        if !stopped && (!authorized || job == nil) { _ = condition.wait(until: Date().addingTimeInterval(0.2)) }
+        if !stopped && !finishRequested && (!authorized || job == nil) {
+            _ = condition.wait(until: Date().addingTimeInterval(0.2))
+        }
         return !stopped && !finishRequested && authorized ? job : nil
     }
     /// A generation barrier shared by every CPU worker and the Metal worker.
