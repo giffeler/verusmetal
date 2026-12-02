@@ -147,8 +147,10 @@ final class IOSMinerController: ObservableObject {
                     noncePrefix = job.extraNoncePrefix
                 }
 
-                let firstNonce = try nonceSequence.take(solver.batchSize)
-                let batch = try solver.search(job: job, firstNonce: firstNonce)
+                let firstNonce = try nonceSequence.take(1)
+                let remaining = job.maximumNonce - firstNonce
+                let count = remaining >= UInt64(batchSize - 1) ? batchSize : Int(remaining + 1)
+                let batch = try solver.search(job: job, firstNonce: firstNonce, count: count)
                 accumulator.append(batch)?.record(in: stats)
                 for candidate in batch.candidates {
                     try coordinator.submit(candidate, for: job)
