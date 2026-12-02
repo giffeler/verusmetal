@@ -39,6 +39,7 @@ final class IOSMinerController: ObservableObject {
     private var walletBalanceTimer: Timer?
     private var walletAddress: String?
     private var walletBalanceRequestID = UUID()
+    private var memoryWarningObserver: NSObjectProtocol?
     private var configuredCPUWorkers = 0
     private var configuredGPUBatchSize = 256
     private var thermalCoolSince: TimeInterval?
@@ -47,6 +48,15 @@ final class IOSMinerController: ObservableObject {
     init() {
         UIDevice.current.isBatteryMonitoringEnabled = true
         refreshBattery()
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.stopForMemoryPressure()
+            }
+        }
     }
 
     func start(pool: String, wallet: String, password: String,
@@ -139,6 +149,16 @@ final class IOSMinerController: ObservableObject {
         isStopping = true
         UIApplication.shared.isIdleTimerDisabled = false
         status = "Mining stopped because iOS moved the app to the background."
+        if let statistics { snapshot = statistics.snapshot() }
+    }
+
+    private func stopForMemoryPressure() {
+        guard isRunning else { return }
+        coordinator?.finish()
+        isRunning = false
+        isStopping = true
+        UIApplication.shared.isIdleTimerDisabled = false
+        status = "Mining stopped because iOS reported memory pressure."
         if let statistics { snapshot = statistics.snapshot() }
     }
 
