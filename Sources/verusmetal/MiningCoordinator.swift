@@ -15,14 +15,24 @@ extension VerusStratumClient: MiningStratumClient {}
 struct NonceSequence {
     private var next: UInt64
     private let maximum: UInt64
+    private let stride: UInt64
     private var exhausted = false
-    init(start: UInt64, maximum: UInt64) { self.next = start; self.maximum = maximum }
+
+    init(start: UInt64, maximum: UInt64, stride: UInt64 = 1) {
+        precondition(stride > 0)
+        self.next = start
+        self.maximum = maximum
+        self.stride = stride
+    }
+
     mutating func take(_ count: Int) throws -> UInt64 {
-        guard count > 0, !exhausted, next <= maximum, UInt64(count-1) <= maximum-next
+        guard count > 0, !exhausted, next <= maximum,
+              UInt64(count-1) <= (maximum-next)/stride
         else { throw VerusError.invalid("Nonce range exhausted") }
         let first = next
-        let last = next+UInt64(count-1)
-        if last == maximum { exhausted = true } else { next = last+1 }
+        let last = next + UInt64(count-1)*stride
+        if stride > maximum-last { exhausted = true }
+        else { next = last+stride }
         return first
     }
 }
@@ -142,10 +152,13 @@ final class MiningCoordinator: @unchecked Sendable {
         condition.lock(); defer { condition.unlock() }
         return !stopped && authorized && job?.generation == work.generation
     }
-    func submit(_ candidate: Candidate, for work: VerusStratumJob) throws {
-        guard VerusHash.digest(try work.input(nonce: candidate.nonce)) == candidate.digest,
-              VerusHash.meetsTarget(candidate.digest, work.target)
-        else { throw VerusError.invalid("CPU/GPU share verification failed") }
+    func submit(_ candidate: Candidate, for work: VerusStratumJob,
+                alreadyVerifiedByCPU: Bool = false) throws {
+        let valid = alreadyVerifiedByCPU
+            ? VerusHash.meetsTarget(candidate.digest, work.target)
+            : (VerusHash.digest(try work.input(nonce: candidate.nonce)) == candidate.digest
+               && VerusHash.meetsTarget(candidate.digest, work.target))
+        guard valid else { throw VerusError.invalid("CPU/GPU share verification failed") }
         stats.update { $0.verified += 1 }
         condition.lock()
         let client = !stopped && authorized && job?.generation == work.generation ? self.client : nil
