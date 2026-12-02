@@ -23,6 +23,7 @@ struct NonceSequence {
         self.next = start
         self.maximum = maximum
         self.stride = stride
+        self.exhausted = start > maximum
     }
 
     mutating func take(_ count: Int) throws -> UInt64 {
@@ -42,8 +43,10 @@ struct NonceSequence {
         guard requestedCount > 0, !exhausted, next <= maximum else {
             throw VerusError.invalid("Nonce range exhausted")
         }
-        let available = (maximum-next)/stride + 1
-        let amount = min(UInt64(requestedCount), available)
+        // Avoid adding one to UInt64.max for the inclusive 0...UInt64.max range.
+        let steps = (maximum - next) / stride
+        let requestedSteps = UInt64(requestedCount - 1)
+        let amount = steps >= requestedSteps ? UInt64(requestedCount) : steps + 1
         let first = next
         let last = first + (amount-1)*stride
         if stride > maximum-last { exhausted = true }
@@ -63,6 +66,8 @@ final class MiningCoordinator: @unchecked Sendable {
     // Each worker must rendezvous on one job generation before any worker
     // starts hashing that generation. This keeps CPU and Metal on the same job.
     private var workerGenerations: [Int: UInt64] = [:]
+    private var pendingShareIDs = Set<Int>()
+    private var registeredWorkerCount: Int?
     private var authorized = false
     private var stopped = false
     private var reconnectAttempt = 0
@@ -98,17 +103,43 @@ final class MiningCoordinator: @unchecked Sendable {
         client?.connect()
     }
     func handle(_ event: StratumEvent) {
-        // A synchronous client shutdown can settle pending shares after stop
-        // has closed the session; these are abandoned, never rejected.
-        if case .shareAbandoned(let share) = event {
+        condition.lock(); defer { condition.unlock() }
+
+        // Request IDs make share accounting idempotent. Replies received while
+        // disconnecting still settle the original pending submission exactly once.
+        switch event {
+        case .shareSubmitted(let share):
+            guard pendingShareIDs.insert(share.id).inserted else { return }
+            stats.update { $0.submitted += 1; $0.pendingShares += 1 }
+            emit("share_submitted", share.telemetryFields)
+            condition.broadcast()
+            return
+        case .shareAbandoned(let share):
+            guard pendingShareIDs.remove(share.id) != nil else { return }
             stats.update {
                 $0.pendingShares = $0.pendingShares > 0 ? $0.pendingShares - 1 : 0
                 $0.abandonedShares += 1
             }
             emit("share_abandoned", share.telemetryFields)
+            condition.broadcast()
             return
+        case .shareResult(let share, let accepted, let message, let responseMilliseconds):
+            guard pendingShareIDs.remove(share.id) != nil else { return }
+            stats.update {
+                $0.pendingShares = $0.pendingShares > 0 ? $0.pendingShares - 1 : 0
+                if accepted { $0.accepted += 1 } else { $0.rejected += 1; $0.lastError = message }
+            }
+            var fields = share.telemetryFields
+            fields["response_ms"] = String(responseMilliseconds)
+            if let message { fields["reason"] = message }
+            emit(accepted ? "share_accepted" : "share_rejected", fields)
+            if !accepted { onMessage("Share rejected (\\(share.id))") }
+            condition.broadcast()
+            return
+        default:
+            break
         }
-        condition.lock(); defer { condition.unlock() }
+
         guard !stopped else { return }
         switch event {
         case .connected:
@@ -132,36 +163,16 @@ final class MiningCoordinator: @unchecked Sendable {
                                   "target_hex":incoming.target.bigEndianBytes.hex,
                                   "clean_jobs":String(incoming.cleanJobs)])
             condition.broadcast()
-        case .shareSubmitted(let share):
-            stats.update { $0.submitted += 1; $0.pendingShares += 1 }
-            emit("share_submitted", share.telemetryFields)
-        case .shareAbandoned(let share):
-            stats.update {
-                $0.pendingShares = $0.pendingShares > 0 ? $0.pendingShares - 1 : 0
-                $0.abandonedShares += 1
-            }
-            emit("share_abandoned", share.telemetryFields)
-        case .shareResult(let share, let accepted, let message, let responseMilliseconds):
-            stats.update {
-                $0.pendingShares = $0.pendingShares > 0 ? $0.pendingShares - 1 : 0
-                if accepted { $0.accepted += 1 } else { $0.rejected += 1; $0.lastError = message }
-            }
-            var fields = share.telemetryFields
-            fields["response_ms"] = String(responseMilliseconds)
-            if let message { fields["reason"] = message }
-            emit(accepted ? "share_accepted" : "share_rejected", fields)
-            if !accepted { onMessage("Share rejected (\(share.id))") }
-            condition.broadcast()
         case .protocolError(let reason):
             stats.update { $0.lastError = reason }; emit("protocol_error", ["reason":reason])
         case .disconnected(let reason):
             job = nil; latestTarget = nil; authorized = false; reconnectGeneration &+= 1
             stats.update { $0.state = .disconnected; $0.lastError = reason }
-            onMessage("Disconnected: \(reason)")
+            onMessage("Disconnected: \\(reason)")
             emit("disconnected", ["reason":reason]); condition.broadcast()
             let token = reconnectGeneration
             let delay = min(30, reconnectDelay*pow(2,Double(min(reconnectAttempt,5))))
-            onStartupStatus("Reconnecting in \(Int(ceil(delay)))s...")
+            onStartupStatus("Reconnecting in \\(Int(ceil(delay)))s...")
             reconnectAttempt += 1
             reconnectWorkItem?.cancel()
             let item = DispatchWorkItem { [weak self] in
@@ -177,6 +188,9 @@ final class MiningCoordinator: @unchecked Sendable {
             }
             reconnectWorkItem = item
             reconnectQueue.asyncAfter(deadline: .now()+delay, execute: item)
+        case .shareSubmitted, .shareAbandoned, .shareResult:
+            // Already reconciled above.
+            break
         }
     }
     func nextWork() -> VerusStratumJob? {
@@ -191,6 +205,8 @@ final class MiningCoordinator: @unchecked Sendable {
         guard participantCount > 0, (0..<participantCount).contains(workerID) else { return nil }
         condition.lock()
         defer { condition.unlock() }
+        if let registeredWorkerCount, registeredWorkerCount != participantCount { return nil }
+        registeredWorkerCount = participantCount
 
         while !stopped {
             guard authorized, let current = job else {
