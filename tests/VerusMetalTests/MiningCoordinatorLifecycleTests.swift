@@ -88,7 +88,7 @@ import VerusMetalCore
     #expect(result.withLock { $0 })
 }
 
-@Test func failedWorkerLeavesHealthyPeersMiningAndReleasesBarrier() throws {
+@Test func failedWorkerStopsSessionAndReleasesGenerationBarrier() throws {
     let statistics = StatisticsStore()
     let coordinator = MiningCoordinator(
         stats: statistics, writer: JSONLEventWriter(path: nil)
@@ -97,18 +97,23 @@ import VerusMetalCore
     coordinator.handle(.authorized)
     coordinator.handle(.job(try makeJob(generation: 7)))
 
+    let group = DispatchGroup()
+    let result = Mutex<Bool>(false)
+    group.enter()
+    DispatchQueue.global().async {
+        let work = coordinator.nextWork(workerID: 1, participantCount: 2)
+        result.withLock { $0 = (work == nil) }
+        group.leave()
+    }
+
+    Thread.sleep(forTimeInterval: 0.05)
     coordinator.workerDidExit(
         workerID: 0, participantCount: 2, error: "simulated CPU worker failure"
     )
 
-    let survivingWork = coordinator.nextWork(workerID: 1, participantCount: 2)
-    #expect(survivingWork?.generation == 7)
-    #expect(!coordinator.isStopped)
-
-    coordinator.workerDidExit(
-        workerID: 1, participantCount: 2, error: "simulated Metal worker failure"
-    )
+    #expect(group.wait(timeout: .now() + 2) == .success)
+    #expect(result.withLock { $0 })
     #expect(coordinator.isStopped)
     #expect(statistics.snapshot().state == .failed)
-    #expect(statistics.snapshot().lastError == "simulated Metal worker failure")
+    #expect(statistics.snapshot().lastError == "simulated CPU worker failure")
 }
