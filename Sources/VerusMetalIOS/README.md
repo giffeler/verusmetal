@@ -6,6 +6,16 @@ v2.2 CPU verifier, Metal kernels, Stratum client and job decoder from
 
 ## iPhone interface
 
+The layout uses adaptive SwiftUI sizing rather than fixed device dimensions. The
+Overview metric grid adapts its column count to the available width, while the
+Overview scroll view and Settings/Mining forms respect safe areas, compact
+heights, and the on-screen keyboard. Text remains eligible for Dynamic Type
+scaling instead of being globally forced to a fixed size.
+
+The Appearance setting supports System, Light and Dark. The selected theme is
+persisted between launches; system materials and semantic foreground/background
+colors adapt across the dashboard, forms, status labels and settings.
+
 The app is organized into three touch-first tabs:
 
 - **Overview:** session state, separate CPU/GPU hashrates, accepted/rejected
@@ -92,6 +102,14 @@ Settings display the hardware model identifier, logical processor count, Metal G
 These are telemetry indicators; the app does not claim a guaranteed battery
 runtime or attempt to override iOS power management. Mining is foreground-only;
 no unrestricted background GPU operation is claimed.
+
+## Interface validation
+
+The iOS UI-test target checks tab navigation, mining input accessibility,
+appearance selection and a return to the live overview. CI runs this smoke test
+on an available iPhone simulator. This is automated simulator coverage, not a
+substitute for final touch, thermal and long-duration mining checks on physical
+iPhone models.
 
 ## Build
 
