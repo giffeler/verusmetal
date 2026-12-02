@@ -14,6 +14,8 @@ public struct MinerSnapshot: Codable, Sendable {
     public var dispatches: UInt64 = 0
     public var verified: UInt64 = 0
     public var submitted: UInt64 = 0
+    public var pendingShares: UInt64 = 0
+    public var abandonedShares: UInt64 = 0
     public var accepted: UInt64 = 0
     public var rejected: UInt64 = 0
     public var stale: UInt64 = 0
