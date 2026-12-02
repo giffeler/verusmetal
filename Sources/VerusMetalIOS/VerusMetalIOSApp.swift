@@ -28,11 +28,17 @@ final class IOSMinerController: ObservableObject {
     @Published private(set) var isTesting = false
     @Published private(set) var batteryLevel: Float = -1
     @Published private(set) var batteryState = "Unknown"
+    @Published private(set) var walletBalance: VerusWalletBalance?
+    @Published private(set) var walletBalanceStatus = "Not checked"
+    @Published private(set) var isWalletBalanceRefreshing = false
 
     private var statistics: StatisticsStore?
     private var coordinator: MiningCoordinator?
     private var runtimePolicy: MiningRuntimePolicy?
     private var refreshTimer: Timer?
+    private var walletBalanceTimer: Timer?
+    private var walletAddress: String?
+    private var walletBalanceRequestID = UUID()
     private var configuredCPUWorkers = 0
     private var configuredGPUBatchSize = 256
     private var thermalCoolSince: TimeInterval?
@@ -92,6 +98,7 @@ final class IOSMinerController: ObservableObject {
             UIApplication.shared.isIdleTimerDisabled = true
             coordinator.start()
             startRefreshing()
+            startWalletBalanceUpdates(address: address)
 
             // CPU workers own residue classes 0..<workerCount; Metal owns workerCount.
             // All workers use the same stride, so no nonce is searched twice.
@@ -232,6 +239,41 @@ final class IOSMinerController: ObservableObject {
         }
     }
 
+    private func startWalletBalanceUpdates(address: String) {
+        walletAddress = address
+        walletBalanceRequestID = UUID()
+        walletBalance = nil
+        isWalletBalanceRefreshing = false
+        walletBalanceStatus = "Checking on-chain balance…"
+        refreshWalletBalance()
+        walletBalanceTimer?.invalidate()
+        walletBalanceTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshWalletBalance() }
+        }
+    }
+
+    private func refreshWalletBalance() {
+        guard !isWalletBalanceRefreshing, let address = walletAddress else { return }
+        let requestID = walletBalanceRequestID
+        isWalletBalanceRefreshing = true
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await VerusWalletBalanceClient().fetch(address: address)
+                guard self.walletBalanceRequestID == requestID else { return }
+                self.walletBalance = result
+                let time = DateFormatter.localizedString(
+                    from: result.fetchedAt, dateStyle: .none, timeStyle: .medium
+                )
+                self.walletBalanceStatus = "Last updated at \(time)"
+            } catch {
+                guard self.walletBalanceRequestID == requestID else { return }
+                self.walletBalanceStatus = "Balance unavailable: \(error.localizedDescription)"
+            }
+            self.isWalletBalanceRefreshing = false
+        }
+    }
+
     private func refresh() {
         refreshBattery()
         guard let statistics else { return }
@@ -310,6 +352,8 @@ final class IOSMinerController: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = false
         refreshTimer?.invalidate()
         refreshTimer = nil
+        walletBalanceTimer?.invalidate()
+        walletBalanceTimer = nil
     }
 
     nonisolated private static func runMetalWorker(
@@ -732,6 +776,26 @@ private struct OverviewScreen: View {
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("On-chain wallet balance", systemImage: "wallet.pass")
+                        .font(.headline)
+                    LabeledContent(
+                        "Confirmed balance",
+                        value: miner.walletBalance.map { "\($0.formattedConfirmedBalance) VRSC" }
+                            ?? (miner.isWalletBalanceRefreshing ? "Checking…" : "Unavailable")
+                    )
+                    LabeledContent(
+                        "Total received",
+                        value: miner.walletBalance.map { "\($0.formattedTotalReceived) VRSC" } ?? "—"
+                    )
+                    Text(miner.walletBalanceStatus)
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Text("This is the public address's confirmed blockchain balance, not unpaid pool rewards. The address is queried over HTTPS; no private keys are sent.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(16).background(Color.secondary.opacity(0.08),
+                                        in: RoundedRectangle(cornerRadius: 18))
 
                 VStack(alignment: .leading, spacing: 10) {
                     Label("Device", systemImage: "iphone").font(.headline)
