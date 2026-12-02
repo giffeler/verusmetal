@@ -24,6 +24,7 @@ final class IOSMinerController: ObservableObject {
     @Published private(set) var snapshot = MinerSnapshot()
     @Published private(set) var status = "Ready"
     @Published private(set) var isRunning = false
+    @Published private(set) var isStopping = false
     @Published private(set) var isTesting = false
     @Published private(set) var batteryLevel: Float = -1
     @Published private(set) var batteryState = "Unknown"
@@ -44,7 +45,7 @@ final class IOSMinerController: ObservableObject {
 
     func start(pool: String, wallet: String, password: String,
                cpuWorkers requestedWorkers: Int, gpuBatchSize requestedBatch: Int) {
-        guard !isRunning, !isTesting else { return }
+        guard !isRunning, !isStopping, !isTesting else { return }
         let endpoint = pool.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = wallet.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !endpoint.isEmpty else { status = "Enter a pool address."; return }
@@ -118,6 +119,7 @@ final class IOSMinerController: ObservableObject {
         guard isRunning else { return }
         coordinator?.finish()
         isRunning = false
+        isStopping = true
         UIApplication.shared.isIdleTimerDisabled = false
         status = "Mining stopped."
         if let statistics { snapshot = statistics.snapshot() }
@@ -127,13 +129,14 @@ final class IOSMinerController: ObservableObject {
         guard isRunning else { return }
         coordinator?.finish()
         isRunning = false
+        isStopping = true
         UIApplication.shared.isIdleTimerDisabled = false
         status = "Mining stopped because iOS moved the app to the background."
         if let statistics { snapshot = statistics.snapshot() }
     }
 
     func runSelfTest() {
-        guard !isRunning, !isTesting else { return }
+        guard !isRunning, !isStopping, !isTesting else { return }
         isTesting = true
         status = "Running CPU / Metal tests…"
         let updateUI: @MainActor @Sendable (String) -> Void = { [weak self] message in
@@ -242,6 +245,7 @@ final class IOSMinerController: ObservableObject {
             if thermal == .serious || thermal == .critical {
                 coordinator?.finish()
                 isRunning = false
+                isStopping = true
                 UIApplication.shared.isIdleTimerDisabled = false
                 status = "Mining stopped to protect the iPhone from thermal pressure."
                 snapshot = statistics.snapshot()
@@ -303,6 +307,7 @@ final class IOSMinerController: ObservableObject {
 
     private func finishUI() {
         isRunning = false
+        isStopping = false
         UIApplication.shared.isIdleTimerDisabled = false
         refreshTimer?.invalidate()
         refreshTimer = nil
@@ -599,7 +604,7 @@ private struct MinerRootView: View {
                                performanceProfileRaw: $performanceProfileRaw,
                                maximumWorkers: maximumWorkers,
                                hardware: hardware,
-                               isMining: miner.isRunning,
+                               isMining: miner.isRunning || miner.isStopping,
                                batteryLevel: miner.batteryLevel,
                                batteryState: miner.batteryState)
             }
@@ -718,7 +723,7 @@ private struct OverviewScreen: View {
                         .frame(maxWidth: .infinity, minHeight: 50)
                 }
                 .buttonStyle(.bordered)
-                .disabled(miner.isRunning || miner.isTesting)
+                .disabled(miner.isRunning || miner.isStopping || miner.isTesting)
             }
             .padding()
         }
@@ -809,10 +814,11 @@ private struct MiningScreen: View {
                         focusedField = nil
                         onStart(pool, wallet, password)
                     } label: {
-                        Label("Start mining", systemImage: "play.fill")
+                        Label(miner.isStopping ? "Stopping workers…" : "Start mining",
+                              systemImage: miner.isStopping ? "hourglass" : "play.fill")
                             .frame(maxWidth: .infinity, minHeight: 46)
                     }
-                    .disabled(miner.isTesting)
+                    .disabled(miner.isTesting || miner.isStopping)
                 }
             }
             Section {
