@@ -139,7 +139,7 @@ final class IOSMinerController: ObservableObject {
         guard !isRunning, !isTesting else { return }
         isTesting = true
         status = "Running CPU / Metal tests…"
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
                 let solver = try MetalVerusSolver(batchSize: 1, validation: true)
                 let base = (0..<65).map { UInt8(truncatingIfNeeded: $0) }
@@ -240,7 +240,7 @@ final class IOSMinerController: ObservableObject {
                 isRunning = false
                 UIApplication.shared.isIdleTimerDisabled = false
                 status = "Mining stopped to protect the iPhone from thermal pressure."
-                if let statistics { snapshot = statistics.snapshot() }
+                snapshot = statistics.snapshot()
                 refreshTimer?.invalidate()
                 refreshTimer = nil
                 return
@@ -458,7 +458,6 @@ private struct DeviceHardwareProfile {
     let logicalCPUCount: Int
     let maximumCPUWorkerThreads: Int
     let gpuName: String
-    let gpuSIMDWidth: Int
     let gpuMaximumThreadsPerThreadgroup: Int
     let recommendedGPUWorkingSetBytes: UInt64
 
@@ -467,7 +466,8 @@ private struct DeviceHardwareProfile {
         sysctlbyname("hw.machine", nil, &size, nil, 0)
         var machine = [CChar](repeating: 0, count: max(1, size))
         if size > 0 { sysctlbyname("hw.machine", &machine, &size, nil, 0) }
-        let identifier = String(cString: machine)
+        let identifierBytes = machine.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        let identifier = String(decoding: identifierBytes, as: UTF8.self)
         let gpu = MTLCreateSystemDefaultDevice()
         let logicalCPUCount = max(1, ProcessInfo.processInfo.processorCount)
         return DeviceHardwareProfile(
@@ -475,7 +475,6 @@ private struct DeviceHardwareProfile {
             logicalCPUCount: logicalCPUCount,
             maximumCPUWorkerThreads: max(0, logicalCPUCount - 1),
             gpuName: gpu?.name ?? "Metal unavailable",
-            gpuSIMDWidth: gpu?.threadExecutionWidth ?? 0,
             gpuMaximumThreadsPerThreadgroup: gpu.map { Int($0.maxThreadsPerThreadgroup.width) } ?? 0,
             recommendedGPUWorkingSetBytes: gpu?.recommendedMaxWorkingSetSize ?? 0
         )
@@ -835,8 +834,6 @@ private struct SettingsScreen: View {
             }
             Section("GPU performance") {
                 LabeledContent("Metal GPU", value: hardware.gpuName)
-                LabeledContent("SIMD execution width",
-                               value: hardware.gpuSIMDWidth > 0 ? "\(hardware.gpuSIMDWidth)" : "Unavailable")
                 LabeledContent("Metal search workers", value: "1")
                 LabeledContent("Maximum threads per threadgroup",
                                value: hardware.gpuMaximumThreadsPerThreadgroup > 0 ? "\(hardware.gpuMaximumThreadsPerThreadgroup)" : "Unavailable")
