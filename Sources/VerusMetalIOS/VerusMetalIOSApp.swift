@@ -24,13 +24,14 @@ final class IOSMinerController: ObservableObject {
     @Published private(set) var snapshot = MinerSnapshot()
     @Published private(set) var status = "Ready"
     @Published private(set) var isRunning = false
+    @Published private(set) var isTesting = false
 
     private var statistics: StatisticsStore?
     private var coordinator: MiningCoordinator?
     private var refreshTimer: Timer?
 
     func start(pool: String, wallet: String, password: String) {
-        guard !isRunning else { return }
+        guard !isRunning, !isTesting else { return }
         let endpoint = pool.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = wallet.trimmingCharacters(in: .whitespacesAndNewlines)
         guard VerusAddress.isValid(address) else {
@@ -73,6 +74,39 @@ final class IOSMinerController: ObservableObject {
         } catch {
             status = error.localizedDescription
             snapshot.state = .failed
+        }
+    }
+
+    func runSelfTest() {
+        guard !isRunning, !isTesting else { return }
+        isTesting = true
+        status = "Running CPU/Metal known-answer test…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let solver = try MetalVerusSolver(batchSize: 1, validation: true)
+                let input = (0..<64).map { UInt8(truncatingIfNeeded: $0) }
+                let expected = VerusHash.digest(input)
+                let batch = try solver.search(
+                    input: input,
+                    nonceOffset: 0,
+                    nonceBytes: 0,
+                    target: .max,
+                    count: 1
+                )
+                guard batch.candidates.count == 1,
+                      batch.candidates[0].digest == expected else {
+                    throw VerusError.invalid("CPU and Metal known-answer digests differ")
+                }
+                Task { @MainActor [weak self] in
+                    self?.isTesting = false
+                    self?.status = "CPU/Metal self-test passed on this device."
+                }
+            } catch {
+                Task { @MainActor [weak self] in
+                    self?.isTesting = false
+                    self?.status = "Self-test failed: \(error.localizedDescription)"
+                }
+            }
         }
     }
 
@@ -221,12 +255,15 @@ struct ContentView: View {
                 }
 
                 Section {
+                    Button("Run GPU self-test") { miner.runSelfTest() }
+                        .disabled(miner.isRunning || miner.isTesting)
                     if miner.isRunning {
                         Button("Stop mining", role: .destructive) { miner.stop() }
                     } else {
                         Button("Start mining") {
                             miner.start(pool: pool, wallet: wallet, password: password)
                         }
+                        .disabled(miner.isTesting)
                     }
                 }
 
