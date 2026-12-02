@@ -62,8 +62,15 @@ public final class MetalVerusSolver {
     private var preparedNonceBytes = -1
 
     public static func devices() -> [GPUDeviceInfo] {
-        MTLCopyAllDevices().map { GPUDeviceInfo(name: $0.name, unifiedMemory: $0.hasUnifiedMemory,
-                                               recommendedWorkingSetBytes: $0.recommendedMaxWorkingSetSize) }
+        #if os(macOS)
+        let availableDevices = MTLCopyAllDevices()
+        #else
+        let availableDevices = [MTLCreateSystemDefaultDevice()].compactMap { $0 }
+        #endif
+        return availableDevices.map {
+            GPUDeviceInfo(name: $0.name, unifiedMemory: $0.hasUnifiedMemory,
+                          recommendedWorkingSetBytes: $0.recommendedMaxWorkingSetSize)
+        }
     }
     public init(batchSize: Int = 32768, validation: Bool = false) throws {
         guard (1...32768).contains(batchSize), let device = MTLCreateSystemDefaultDevice(),
