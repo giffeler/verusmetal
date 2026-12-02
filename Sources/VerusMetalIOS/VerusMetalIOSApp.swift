@@ -762,7 +762,7 @@ private struct MiningScreen: View {
     let gpuBatchSize: Int
     let onStart: (String, String, String) -> Void
     let onStop: () -> Void
-    @State private var pool = "stratum+tcp://eu.luckpool.net:3956"
+    @State private var pool = ""
     @State private var wallet = ""
     @State private var password = "x"
     @FocusState private var focusedField: Field?
@@ -772,12 +772,14 @@ private struct MiningScreen: View {
     var body: some View {
         Form {
             Section("Pool connection") {
-                TextField("stratum+tcp://host:port", text: $pool)
+                TextField("stratum+tls://host:port", text: $pool)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .keyboardType(.URL).textContentType(.URL)
                     .submitLabel(.next).focused($focusedField, equals: .pool)
                     .onSubmit { focusedField = .wallet }
                     .accessibilityLabel("Mining pool address")
+                Text("Enter the exact protocol and port supplied by your pool. TLS is preferred; the app never silently falls back to unencrypted TCP.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 TextField("Verus transparent wallet address", text: $wallet)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .keyboardType(.asciiCapable).submitLabel(.next)
