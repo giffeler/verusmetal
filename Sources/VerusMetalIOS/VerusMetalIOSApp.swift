@@ -307,8 +307,6 @@ final class IOSMinerController: ObservableObject {
             var generation: UInt64?
 
             while !coordinator.isStopped {
-                let workerDelay = runtime.cpuWorkerDelay(workerIndex)
-                if workerDelay > 0 { Thread.sleep(forTimeInterval: workerDelay) }
                 guard let job = coordinator.nextWork(workerID: workerIndex, participantCount: Int(stride)) else {
                     Thread.sleep(forTimeInterval: 0.05)
                     continue
@@ -360,6 +358,8 @@ final class IOSMinerController: ObservableObject {
             }
 
             while !coordinator.isStopped {
+                let workerDelay = runtime.cpuWorkerDelay(workerIndex)
+                if workerDelay > 0 { Thread.sleep(forTimeInterval: workerDelay) }
                 guard let job = coordinator.nextWork(workerID: workerIndex, participantCount: Int(stride)) else {
                     Thread.sleep(forTimeInterval: 0.05)
                     continue
