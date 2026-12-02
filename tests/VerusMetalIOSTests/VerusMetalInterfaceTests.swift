@@ -44,5 +44,12 @@ final class VerusMetalInterfaceTests: XCTestCase {
         let overviewTab = app.tabBars.buttons["Overview"]
         overviewTab.tap()
         XCTAssertTrue(app.staticTexts["GPU hashrate"].waitForExistence(timeout: 5))
+
+        let selfTestButton = app.buttons["deviceSelfTestButton"]
+        XCTAssertTrue(selfTestButton.exists)
+        for _ in 0..<6 where !selfTestButton.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(selfTestButton.isHittable, "Overview content should remain reachable on compact-height iPhones.")
     }
 }
