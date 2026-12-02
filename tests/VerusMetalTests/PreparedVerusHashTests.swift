@@ -33,6 +33,10 @@ import Testing
     #expect(try prepared.digestIfMeetsTarget(
         nonce: 9, targetBigEndian: UInt256.max.bigEndianBytes
     ) == expected)
+    let exactTarget = UInt256(bigEndian: Array(expected.reversed()))
+    #expect(try prepared.digestIfMeetsTarget(
+        nonce: 9, targetBigEndian: exactTarget.bigEndianBytes
+    ) == expected)
     #expect(try prepared.digestIfMeetsTarget(
         nonce: 9, targetBigEndian: UInt256.zero.bigEndianBytes
     ) == nil)
