@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import Metal
+import Darwin
 import VerusMetalCoreIOS
 
 @main
@@ -28,7 +30,12 @@ final class IOSMinerController: ObservableObject {
 
     private var statistics: StatisticsStore?
     private var coordinator: MiningCoordinator?
+    private var runtimePolicy: MiningRuntimePolicy?
     private var refreshTimer: Timer?
+    private var configuredCPUWorkers = 0
+    private var configuredGPUBatchSize = 256
+    private var thermalCoolSince: TimeInterval?
+    private var runtimeIsThrottled = false
 
     init() {
         UIDevice.current.isBatteryMonitoringEnabled = true
@@ -48,9 +55,15 @@ final class IOSMinerController: ObservableObject {
 
         UIDevice.current.isBatteryMonitoringEnabled = true
         refreshBattery()
-        let maximumWorkers = min(4, max(0, ProcessInfo.processInfo.activeProcessorCount - 1))
-        let workerCount = min(max(0, requestedWorkers), maximumWorkers)
-        let batchSize = [128, 256, 512, 1024].contains(requestedBatch) ? requestedBatch : 512
+        let hardware = DeviceHardwareProfile.current
+        let workerCount = min(max(0, requestedWorkers), hardware.maximumCPUWorkerThreads)
+        let batchSize = [128, 256, 512, 1024].contains(requestedBatch) ? requestedBatch : 256
+        let runtime = MiningRuntimePolicy(cpuWorkerLimit: workerCount, gpuBatchLimit: batchSize)
+        configuredCPUWorkers = workerCount
+        configuredGPUBatchSize = batchSize
+        runtimePolicy = runtime
+        thermalCoolSince = nil
+        runtimeIsThrottled = false
 
         do {
             let stats = StatisticsStore()
@@ -81,13 +94,13 @@ final class IOSMinerController: ObservableObject {
             DispatchQueue.global(qos: .userInitiated).async {
                 Self.runMetalWorker(stats: stats, coordinator: coordinator,
                                     batchSize: batchSize, workerIndex: workerCount,
-                                    stride: stride)
+                                    stride: stride, runtime: runtime)
             }
             if workerCount > 0 {
                 for index in 0..<workerCount {
                     DispatchQueue.global(qos: .utility).async {
                         Self.runCPUWorker(stats: stats, coordinator: coordinator,
-                                          workerIndex: index, stride: stride)
+                                          workerIndex: index, stride: stride, runtime: runtime)
                     }
                 }
             }
@@ -217,15 +230,40 @@ final class IOSMinerController: ObservableObject {
         refreshBattery()
         guard let statistics else { return }
         snapshot = statistics.snapshot()
-        if isRunning && snapshot.thermalState >= ProcessInfo.ThermalState.serious.rawValue {
-            coordinator?.finish()
-            isRunning = false
-            UIApplication.shared.isIdleTimerDisabled = false
-            status = "Mining stopped to protect the iPhone from overheating."
-            if let statistics { snapshot = statistics.snapshot() }
-            refreshTimer?.invalidate()
-            refreshTimer = nil
-            return
+        if isRunning {
+            let thermal = ProcessInfo.processInfo.thermalState
+            if thermal == .serious || thermal == .critical {
+                coordinator?.finish()
+                isRunning = false
+                UIApplication.shared.isIdleTimerDisabled = false
+                status = "Mining stopped to protect the iPhone from thermal pressure."
+                if let statistics { snapshot = statistics.snapshot() }
+                refreshTimer?.invalidate()
+                refreshTimer = nil
+                return
+            }
+
+            let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            if thermal == .fair || lowPower {
+                let reducedCPU = thermal == .fair
+                    ? min(configuredCPUWorkers, max(0, configuredCPUWorkers / 2))
+                    : min(configuredCPUWorkers, 1)
+                runtimePolicy?.set(cpuWorkerLimit: reducedCPU, gpuBatchLimit: 128)
+                runtimeIsThrottled = true
+                thermalCoolSince = nil
+                status = thermal == .fair
+                    ? "Device is warm — mining load reduced automatically."
+                    : "Low Power Mode — mining load reduced automatically."
+            } else if runtimeIsThrottled {
+                let now = ProcessInfo.processInfo.systemUptime
+                if thermalCoolSince == nil { thermalCoolSince = now }
+                if let since = thermalCoolSince, now - since >= 20 {
+                    runtimePolicy?.set(cpuWorkerLimit: configuredCPUWorkers,
+                                       gpuBatchLimit: configuredGPUBatchSize)
+                    runtimeIsThrottled = false
+                    thermalCoolSince = nil
+                }
+            }
         }
         switch snapshot.state {
         case .connecting: status = "Connecting to pool…"
@@ -258,7 +296,8 @@ final class IOSMinerController: ObservableObject {
 
     nonisolated private static func runMetalWorker(
         stats: StatisticsStore, coordinator: MiningCoordinator,
-        batchSize: Int, workerIndex: Int, stride: UInt64
+        batchSize: Int, workerIndex: Int, stride: UInt64,
+        runtime: MiningRuntimePolicy
     ) {
         do {
             let solver = try MetalVerusSolver(batchSize: batchSize)
@@ -268,6 +307,10 @@ final class IOSMinerController: ObservableObject {
             var generation: UInt64?
 
             while !coordinator.isStopped {
+                guard runtime.shouldRunCPUWorker(workerIndex) else {
+                    Thread.sleep(forTimeInterval: 0.2)
+                    continue
+                }
                 guard let job = coordinator.nextWork(workerID: workerIndex, participantCount: Int(stride)) else {
                     Thread.sleep(forTimeInterval: 0.05)
                     continue
@@ -280,7 +323,7 @@ final class IOSMinerController: ObservableObject {
                 }
                 let allocation: (first: UInt64, count: Int)
                 do {
-                    allocation = try sequence.takeUpTo(batchSize)
+                    allocation = try sequence.takeUpTo(min(batchSize, runtime.currentGPUBatchLimit))
                 } catch {
                     while coordinator.isCurrent(job) && !coordinator.isStopped {
                         Thread.sleep(forTimeInterval: 0.1)
@@ -303,7 +346,8 @@ final class IOSMinerController: ObservableObject {
 
     nonisolated private static func runCPUWorker(
         stats: StatisticsStore, coordinator: MiningCoordinator,
-        workerIndex: Int, stride: UInt64
+        workerIndex: Int, stride: UInt64,
+        runtime: MiningRuntimePolicy
     ) {
         do {
             let firstNonce = UInt64(workerIndex)
@@ -362,6 +406,78 @@ final class IOSMinerController: ObservableObject {
     }
 }
 
+private enum PerformanceProfile: String, CaseIterable, Identifiable {
+    case eco
+    case balanced
+    case high
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .eco: "Eco"
+        case .balanced: "Balanced"
+        case .high: "High Performance"
+        }
+    }
+}
+
+private struct DeviceHardwareProfile {
+    let modelIdentifier: String
+    let logicalCPUCount: Int
+    let maximumCPUWorkerThreads: Int
+    let gpuName: String
+    let gpuSIMDWidth: Int
+    let gpuMaximumThreadsPerThreadgroup: Int
+    let recommendedGPUWorkingSetBytes: UInt64
+
+    static var current: DeviceHardwareProfile {
+        var size = 0
+        sysctlbyname("hw.machine", nil, &size, nil, 0)
+        var machine = [CChar](repeating: 0, count: max(1, size))
+        if size > 0 { sysctlbyname("hw.machine", &machine, &size, nil, 0) }
+        let identifier = String(cString: machine)
+        let gpu = MTLCreateSystemDefaultDevice()
+        let logicalCPUCount = max(1, ProcessInfo.processInfo.processorCount)
+        return DeviceHardwareProfile(
+            modelIdentifier: identifier.isEmpty ? "Unknown" : identifier,
+            logicalCPUCount: logicalCPUCount,
+            maximumCPUWorkerThreads: max(0, logicalCPUCount - 1),
+            gpuName: gpu?.name ?? "Metal unavailable",
+            gpuSIMDWidth: gpu?.threadExecutionWidth ?? 0,
+            gpuMaximumThreadsPerThreadgroup: gpu.map { Int($0.maxThreadsPerThreadgroup.width) } ?? 0,
+            recommendedGPUWorkingSetBytes: gpu?.recommendedMaxWorkingSetSize ?? 0
+        )
+    }
+}
+
+private final class MiningRuntimePolicy: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cpuLimit: Int
+    private var gpuBatchLimit: Int
+
+    init(cpuWorkerLimit: Int, gpuBatchLimit: Int) {
+        cpuLimit = max(0, cpuWorkerLimit)
+        self.gpuBatchLimit = max(128, gpuBatchLimit)
+    }
+
+    func set(cpuWorkerLimit: Int, gpuBatchLimit: Int) {
+        lock.lock()
+        cpuLimit = max(0, cpuWorkerLimit)
+        self.gpuBatchLimit = max(128, gpuBatchLimit)
+        lock.unlock()
+    }
+
+    func shouldRunCPUWorker(_ index: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return index < cpuLimit
+    }
+
+    var currentGPUBatchLimit: Int {
+        lock.lock(); defer { lock.unlock() }
+        return gpuBatchLimit
+    }
+}
+
 private enum MinerTab: Hashable { case overview, mining, settings }
 
 private struct MinerRootView: View {
@@ -369,10 +485,10 @@ private struct MinerRootView: View {
     @State private var selectedTab: MinerTab = .overview
     @AppStorage("verusmetal.cpuWorkers") private var cpuWorkers = 1
     @AppStorage("verusmetal.gpuBatchSize") private var gpuBatchSize = 256
+    @AppStorage("verusmetal.performanceProfile") private var performanceProfileRaw = PerformanceProfile.balanced.rawValue
+    private let hardware = DeviceHardwareProfile.current
 
-    private var maximumWorkers: Int {
-        min(4, max(0, ProcessInfo.processInfo.activeProcessorCount - 1))
-    }
+    private var maximumWorkers: Int { hardware.maximumCPUWorkerThreads }
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -397,7 +513,9 @@ private struct MinerRootView: View {
             NavigationStack {
                 SettingsScreen(cpuWorkers: $cpuWorkers,
                                gpuBatchSize: $gpuBatchSize,
+                               performanceProfileRaw: $performanceProfileRaw,
                                maximumWorkers: maximumWorkers,
+                               hardware: hardware,
                                isMining: miner.isRunning,
                                batteryLevel: miner.batteryLevel,
                                batteryState: miner.batteryState)
@@ -409,6 +527,23 @@ private struct MinerRootView: View {
         .onAppear {
             cpuWorkers = min(max(0, cpuWorkers), maximumWorkers)
             if ![128, 256, 512, 1024].contains(gpuBatchSize) { gpuBatchSize = 256 }
+            if PerformanceProfile(rawValue: performanceProfileRaw) == nil {
+                performanceProfileRaw = PerformanceProfile.balanced.rawValue
+            }
+        }
+        .onChange(of: performanceProfileRaw) { _, rawValue in
+            let profile = PerformanceProfile(rawValue: rawValue) ?? .balanced
+            switch profile {
+            case .eco:
+                cpuWorkers = 0
+                gpuBatchSize = 128
+            case .balanced:
+                cpuWorkers = min(1, maximumWorkers)
+                gpuBatchSize = 256
+            case .high:
+                cpuWorkers = maximumWorkers
+                gpuBatchSize = 1024
+            }
         }
     }
 }
@@ -615,13 +750,25 @@ private struct MiningScreen: View {
 private struct SettingsScreen: View {
     @Binding var cpuWorkers: Int
     @Binding var gpuBatchSize: Int
+    @Binding var performanceProfileRaw: String
     let maximumWorkers: Int
+    let hardware: DeviceHardwareProfile
     let isMining: Bool
     let batteryLevel: Float
     let batteryState: String
 
     var body: some View {
         Form {
+            Section("Performance profile") {
+                Picker("Profile", selection: $performanceProfileRaw) {
+                    ForEach(PerformanceProfile.allCases) { profile in
+                        Text(profile.title).tag(profile.rawValue)
+                    }
+                }
+                .disabled(isMining)
+                Text("Eco reduces heat and power use. Balanced keeps one CPU worker where available. High Performance uses the device's maximum permitted CPU worker threads and the largest GPU batch.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Section("CPU performance") {
                 Picker("CPU worker threads", selection: $cpuWorkers) {
                     Text("GPU only").tag(0)
@@ -632,12 +779,21 @@ private struct SettingsScreen: View {
                     }
                 }
                 .disabled(isMining || maximumWorkers == 0)
-                LabeledContent("Available logical processors",
-                               value: "\(ProcessInfo.processInfo.activeProcessorCount)")
-                Text("Workers are software threads, not cores pinned by iOS. More workers can increase heat and reduce GPU performance. Start low and compare measured results.")
+                LabeledContent("Device CPU cores / logical processors",
+                               value: "\(hardware.logicalCPUCount)")
+                LabeledContent("Maximum CPU worker threads",
+                               value: "\(hardware.maximumCPUWorkerThreads)")
+                Text("Worker threads are not pinned to physical cores by iOS. The app reserves one logical processor for the system and UI; the actual scheduler decides where threads run.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("GPU performance") {
+                LabeledContent("Metal GPU", value: hardware.gpuName)
+                LabeledContent("SIMD execution width",
+                               value: hardware.gpuSIMDWidth > 0 ? "\(hardware.gpuSIMDWidth)" : "Unavailable")
+                LabeledContent("Maximum threads per threadgroup",
+                               value: hardware.gpuMaximumThreadsPerThreadgroup > 0 ? "\(hardware.gpuMaximumThreadsPerThreadgroup)" : "Unavailable")
+                LabeledContent("Recommended GPU working set",
+                               value: ByteCountFormatter.string(fromByteCount: Int64(clamping: hardware.recommendedGPUWorkingSetBytes), countStyle: .memory))
                 Picker("GPU batch size", selection: $gpuBatchSize) {
                     Text("128 · Coolest").tag(128)
                     Text("256 · Balanced").tag(256)
@@ -645,18 +801,19 @@ private struct SettingsScreen: View {
                     Text("1024 · Highest memory use").tag(1024)
                 }
                 .disabled(isMining)
-                Text("Larger batches reserve more GPU scratch memory. On compact iPhones, begin with 128 or 256.")
+                Text("iOS does not expose a reliable public GPU-core count. SIMD width and threadgroup limits are reported by Metal; batch size controls work per dispatch, not the number of physical GPU cores.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("Device safety") {
-                LabeledContent("Model", value: UIDevice.current.model)
+                LabeledContent("Device model identifier", value: hardware.modelIdentifier)
+                LabeledContent("Product family", value: UIDevice.current.model)
                 LabeledContent("Thermal state", value: thermalDescription)
                 LabeledContent("Battery level",
                                value: batteryLevel >= 0 ? "\(Int(batteryLevel * 100))%" : "Unavailable")
                 LabeledContent("Battery state", value: batteryState)
                 LabeledContent("Low Power Mode",
                                value: ProcessInfo.processInfo.isLowPowerModeEnabled ? "On" : "Off")
-                Text("The miner stops at serious thermal pressure and whenever iOS backgrounds the app.")
+                Text("At fair thermal pressure or Low Power Mode, CPU workers and GPU batch size are reduced automatically. At serious or critical thermal pressure, the session stops. Mining also stops when iOS backgrounds the app.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if isMining {
