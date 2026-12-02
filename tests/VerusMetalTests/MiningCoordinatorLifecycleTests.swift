@@ -117,6 +117,9 @@ import VerusMetalCore
     coordinator.workerDidExit(
         workerID: 0, participantCount: 2, error: "simulated CPU worker failure"
     )
+    coordinator.workerDidExit(
+        workerID: 0, participantCount: 2, error: "duplicate exit callback"
+    )
     #expect(coordinator.isStopped)
     #expect(statistics.snapshot().state != .failed)
 
