@@ -100,6 +100,7 @@ import VerusMetalCore
         stats: statistics, writer: JSONLEventWriter(path: logURL.path)
     )
     coordinator.registerWorkers(2)
+    coordinator.registerWorkers(2) // duplicate registration must not inflate the exit count
     coordinator.start()
     coordinator.handle(.authorized)
     coordinator.handle(.job(try makeJob(generation: 7)))
