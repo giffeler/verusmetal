@@ -1,4 +1,4 @@
-name: iOS A14 compatibility probe
+name: iOS 17+ device compatibility build
 
 on:
   workflow_dispatch:
@@ -35,11 +35,11 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
-      - name: Compile VerusHash CPU core for arm64 iOS
+      - name: Compile VerusHash CPU core for arm64 iOS 17+
         run: |
           mkdir -p build/ios-probe
           xcrun --sdk iphoneos clang++ \
-            -target arm64-apple-ios27.0 \
+            -target arm64-apple-ios17.0 \
             -std=c++20 -O3 -Wall -Wextra -Werror \
             -Isrc/v22 \
             -c src/v22/cpu.cpp \
@@ -73,7 +73,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             test
 
-      - name: Build iOS device app
+      - name: Build iOS 17+ device app
         run: |
           xcodebuild \
             -project VerusMetal.xcodeproj \
