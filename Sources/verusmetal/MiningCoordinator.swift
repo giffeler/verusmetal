@@ -148,7 +148,7 @@ final class MiningCoordinator: @unchecked Sendable {
             break
         }
 
-        guard !stopped else { return }
+        guard !stopped && !finishRequested else { return }
         switch event {
         case .connected:
             stats.update { $0.state = .connecting; $0.lastError = nil }; emit("connected")
@@ -204,7 +204,7 @@ final class MiningCoordinator: @unchecked Sendable {
     func nextWork() -> VerusStratumJob? {
         condition.lock(); defer { condition.unlock() }
         if !stopped && (!authorized || job == nil) { _ = condition.wait(until: Date().addingTimeInterval(0.2)) }
-        return !stopped && authorized ? job : nil
+        return !stopped && !finishRequested && authorized ? job : nil
     }
     /// A generation barrier shared by every CPU worker and the Metal worker.
     /// A new job is not handed to any worker until every participant has
@@ -216,7 +216,7 @@ final class MiningCoordinator: @unchecked Sendable {
         if let registeredWorkerCount, registeredWorkerCount != participantCount { return nil }
         registeredWorkerCount = participantCount
 
-        while !stopped {
+        while !stopped && !finishRequested {
             guard authorized, let current = job else {
                 _ = condition.wait(until: Date().addingTimeInterval(0.2))
                 continue
@@ -230,7 +230,7 @@ final class MiningCoordinator: @unchecked Sendable {
             let allWorkersReady = (0..<participantCount).allSatisfy {
                 workerGenerations[$0] == current.generation
             }
-            if allWorkersReady, job?.generation == current.generation {
+            if allWorkersReady, !finishRequested, job?.generation == current.generation {
                 return current
             }
             _ = condition.wait(until: Date().addingTimeInterval(0.2))
@@ -274,7 +274,7 @@ final class MiningCoordinator: @unchecked Sendable {
     var isStopped: Bool { condition.lock(); defer { condition.unlock() }; return stopped }
     func isCurrent(_ work: VerusStratumJob) -> Bool {
         condition.lock(); defer { condition.unlock() }
-        return !stopped && authorized && job?.generation == work.generation
+        return !stopped && !finishRequested && authorized && job?.generation == work.generation
     }
     func submit(_ candidate: Candidate, for work: VerusStratumJob,
                 alreadyVerifiedByCPU: Bool = false) throws {
@@ -285,7 +285,7 @@ final class MiningCoordinator: @unchecked Sendable {
         guard valid else { throw VerusError.invalid("CPU/GPU share verification failed") }
         stats.update { $0.verified += 1 }
         condition.lock()
-        let client = !stopped && authorized && job?.generation == work.generation ? self.client : nil
+        let client = !stopped && !finishRequested && authorized && job?.generation == work.generation ? self.client : nil
         condition.unlock()
         guard let client else { stats.update { $0.stale += 1 }; return }
         while isCurrent(work) {
