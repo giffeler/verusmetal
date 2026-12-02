@@ -36,3 +36,20 @@ import Testing
         try sequence.takeUpTo(1)
     }
 }
+
+@Test func fullUInt64NonceRangeCanAllocatePartialBatches() throws {
+    var sequence = NonceSequence(start: 0, maximum: UInt64.max, stride: 1)
+    let first = try sequence.takeUpTo(3)
+    #expect(first.first == 0)
+    #expect(first.count == 3)
+    let second = try sequence.takeUpTo(3)
+    #expect(second.first == 3)
+    #expect(second.count == 3)
+}
+
+@Test func nonceSequenceStartingBeyondMaximumIsExhausted() throws {
+    var sequence = NonceSequence(start: 8, maximum: 7, stride: 1)
+    #expect(throws: VerusError.self) {
+        try sequence.takeUpTo(1)
+    }
+}
