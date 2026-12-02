@@ -26,7 +26,8 @@ extension MinerSnapshot {
             "thermal_state": String(thermalState), "low_power_mode": String(lowPowerMode),
             "verified": String(verified), "submitted": String(submitted),
             "accepted": String(accepted), "rejected": String(rejected), "stale": String(stale),
-            "unresolved": String(submitted - min(submitted, accepted + rejected)),
+            "pending": String(pendingShares), "abandoned": String(abandonedShares),
+            "unresolved": String(pendingShares),
             "jobs": String(jobs), "reconnects": String(reconnects)
         ]
     }
