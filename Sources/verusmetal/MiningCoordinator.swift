@@ -73,6 +73,7 @@ final class MiningCoordinator: @unchecked Sendable {
     private var reconnectAttempt = 0
     private var reconnectGeneration: UInt64 = 0
     private var reconnectWorkItem: DispatchWorkItem?
+    private var telemetryWorkItem: DispatchWorkItem?
     private let onMessage: @Sendable (String) -> Void
     private let onStartupStatus: @Sendable (String?) -> Void
     private let batchSize: Int
@@ -99,6 +100,7 @@ final class MiningCoordinator: @unchecked Sendable {
         emit("session_started", ["device": stats.snapshot().device, "batch_size": String(batchSize),
                                  "telemetry_interval_seconds": String(telemetryInterval)])
         recordTelemetryLocked(kind: "initial")
+        scheduleTelemetryLocked()
         onStartupStatus("Connecting to pool...")
         client?.connect()
     }
@@ -262,6 +264,7 @@ final class MiningCoordinator: @unchecked Sendable {
         guard !stopped else { condition.unlock(); return }
         stopped = true; authorized = false; job = nil; reconnectGeneration &+= 1
         reconnectWorkItem?.cancel(); reconnectWorkItem = nil
+        telemetryWorkItem?.cancel(); telemetryWorkItem = nil
         let client = client; condition.broadcast(); condition.unlock()
         client?.disconnect()
     }
@@ -273,6 +276,22 @@ final class MiningCoordinator: @unchecked Sendable {
     func recordTelemetry(kind: String = "periodic") {
         condition.lock(); defer { condition.unlock() }
         recordTelemetryLocked(kind: kind)
+    }
+    private func scheduleTelemetryLocked() {
+        guard !stopped else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.condition.lock()
+            defer { self.condition.unlock() }
+            guard !self.stopped else { return }
+            self.recordTelemetryLocked(kind: "periodic")
+            self.scheduleTelemetryLocked()
+        }
+        telemetryWorkItem = item
+        reconnectQueue.asyncAfter(
+            deadline: .now() + .seconds(max(1, telemetryInterval)),
+            execute: item
+        )
     }
     private func recordTelemetryLocked(kind: String) {
         let snapshot = stats.snapshot()
