@@ -244,6 +244,32 @@ final class FakeClient: MiningStratumClient, Sendable {
     func submit(job: VerusStratumJob, nonce: UInt64) throws -> Int { calls.withLock { $0.submit += 1; return $0.submit } }
 }
 struct LifecycleTests {
+    @Test func generationBarrierWaitsForEveryWorker() throws {
+        let coordinator = MiningCoordinator(
+            stats: StatisticsStore(), writer: JSONLEventWriter(path: nil)
+        )
+        let job = try makeJob()
+        coordinator.handle(.authorized)
+        coordinator.handle(.job(job))
+
+        let completed = DispatchSemaphore(value: 0)
+        let firstWorkerGeneration = Mutex<UInt64?>(nil)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let work = coordinator.nextWork(workerID: 0, participantCount: 2)
+            firstWorkerGeneration.withLock { $0 = work?.generation }
+            completed.signal()
+        }
+
+        Thread.sleep(forTimeInterval: 0.05)
+        #expect(completed.wait(timeout: .now()) == .timedOut)
+
+        let secondWorker = coordinator.nextWork(workerID: 1, participantCount: 2)
+        #expect(secondWorker?.generation == job.generation)
+        #expect(completed.wait(timeout: .now() + 1) == .success)
+        #expect(firstWorkerGeneration.withLock { $0 } == job.generation)
+        coordinator.finish()
+    }
+
     @Test func testStaleJobAndCPUVerification() throws {
         let stats = StatisticsStore(), client = FakeClient()
         let coordinator = MiningCoordinator(stats:stats,writer:JSONLEventWriter(path:nil))
