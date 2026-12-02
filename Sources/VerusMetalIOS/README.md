@@ -61,7 +61,10 @@ thermal pressure. CPU and GPU rates are reported separately.
 
 The app stops mining when iOS backgrounds it and when the thermal state reaches
 serious or critical. It keeps the display awake only while a session is active.
-Mining is foreground-only; no unrestricted background GPU operation is claimed.
+Settings display live battery level/state, Low Power Mode, and thermal pressure.
+These are telemetry indicators; the app does not claim a guaranteed battery
+runtime or attempt to override iOS power management. Mining is foreground-only;
+no unrestricted background GPU operation is claimed.
 
 ## Build
 
