@@ -9,8 +9,13 @@ therefore reserves approximately 4 MiB, rather than the macOS CLI's default
 256 MiB workspace. The app stops mining when iOS backgrounds it; this target
 does not claim unrestricted background GPU execution.
 
-The current mining path performs GPU nonce search and CPU verification of
-candidate shares. Parallel CPU nonce search is not yet enabled.
+The iPhone profile runs one conservative CPU nonce-search worker alongside
+the Metal GPU worker. The CPU searches even nonce values and the GPU searches
+odd nonce values for each job generation, so their search ranges do not overlap.
+GPU-found candidates are independently verified by the CPU before submission;
+CPU-found candidates are checked against the share target before submission.
+The app reports GPU and CPU rates separately. This hybrid path is newly added
+and still requires on-device correctness, throughput and thermal validation.
 
 Build without signing:
 
