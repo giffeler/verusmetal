@@ -6,8 +6,13 @@ on:
     branches:
       - "ios/**"
     paths:
-      - "Sources/VerusMetalCore/MiningKernels.metal"
+      - "Sources/VerusMetalCore/**"
+      - "Sources/VerusMetalIOS/**"
+      - "Sources/verusmetal/MiningCoordinator.swift"
+      - "Sources/verusmetal/SearchStatistics.swift"
       - "src/v22/**"
+      - "project.yml"
+      - "tests/**"
       - ".github/workflows/ios-a14-compatibility.yml"
 
 permissions:
@@ -46,10 +51,27 @@ jobs:
             build/ios-probe/verus-kernels.air \
             -o build/ios-probe/verus-kernels.metallib
 
+      - name: Generate Xcode project and build iOS app
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+          xcodebuild \
+            -project VerusMetal.xcodeproj \
+            -scheme VerusMetalIOS \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios-derived \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
       - name: Preserve probe outputs
         uses: actions/upload-artifact@v4
         with:
           name: ios-a14-native-compile-probe
-          path: build/ios-probe/
+          path: |
+            build/ios-probe/
+            build/ios-derived/Build/Products/Debug-iphoneos/VerusMetal.app
           if-no-files-found: error
           retention-days: 7
