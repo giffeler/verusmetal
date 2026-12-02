@@ -271,7 +271,10 @@ final class MiningCoordinator: @unchecked Sendable {
         if shouldFinalize { finalizeSession(failed: finalFailure) }
     }
 
-    var isStopped: Bool { condition.lock(); defer { condition.unlock() }; return stopped }
+    var isStopped: Bool {
+        condition.lock(); defer { condition.unlock() }
+        return stopped || finishRequested
+    }
     func isCurrent(_ work: VerusStratumJob) -> Bool {
         condition.lock(); defer { condition.unlock() }
         return !stopped && !finishRequested && authorized && job?.generation == work.generation
