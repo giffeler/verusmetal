@@ -347,7 +347,11 @@ final class MiningCoordinator: @unchecked Sendable {
     }
 
     private func finalizeSession(failed: Bool) {
-        stats.update { $0.state = failed ? .failed : .stopped }
+        stats.update {
+            $0.state = failed ? .failed : .stopped
+            $0.hashrate = 0
+            $0.cpuHashrate = 0
+        }
         recordTelemetry(kind: "final")
         emit("session_ended", stats.snapshot().telemetryFields(since: nil, batchSize: batchSize))
     }
