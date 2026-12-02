@@ -39,7 +39,6 @@ final class IOSMinerController: ObservableObject {
     private var walletBalanceTimer: Timer?
     private var walletAddress: String?
     private var walletBalanceRequestID = UUID()
-    private var memoryWarningObserver: NSObjectProtocol?
     private var configuredCPUWorkers = 0
     private var configuredGPUBatchSize = 256
     private var thermalCoolSince: TimeInterval?
@@ -48,7 +47,7 @@ final class IOSMinerController: ObservableObject {
     init() {
         UIDevice.current.isBatteryMonitoringEnabled = true
         refreshBattery()
-        memoryWarningObserver = NotificationCenter.default.addObserver(
+        NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
             queue: .main
