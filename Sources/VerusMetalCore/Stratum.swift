@@ -57,6 +57,13 @@ public final class VerusStratumClient: @unchecked Sendable {
     static let keepaliveIntervalSeconds = 10
     static let keepaliveProbeCount = 3
 
+    /// JSON booleans must be actual JSON true/false tokens, not numeric 0/1.
+    static func explicitJSONBoolean(_ raw: Any?) -> Bool? {
+        guard let number = raw as? NSNumber,
+              CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+
     private let queue = DispatchQueue(label: "dev.verusmetal.stratum")
     private let queueKey = DispatchSpecificKey<Void>()
     private let endpoint: NWEndpoint
@@ -296,11 +303,11 @@ public final class VerusStratumClient: @unchecked Sendable {
             handler(.subscribed)
             send(id: 2, method: "mining.authorize", params: [user, password])
         } else if id == 2 {
-            let accepted = (message["result"] as? Bool) ?? false
+            let accepted = Self.explicitJSONBoolean(message["result"]) == true
             if accepted && !hasError { authorized = true; handler(.authorized) }
             else { throw StratumError.invalidJob("pool authorization rejected") }
         } else if let pending = pendingShares.removeValue(forKey: id) {
-            let accepted = ((message["result"] as? Bool) ?? false) && !hasError
+            let accepted = Self.explicitJSONBoolean(message["result"]) == true && !hasError
             let elapsed = DispatchTime.now().uptimeNanoseconds - pending.sentAt
             handler(.shareResult(share: pending.metadata, accepted: accepted,
                 message: accepted ? nil : Self.shareRejectionDiagnostic(message["error"]),
