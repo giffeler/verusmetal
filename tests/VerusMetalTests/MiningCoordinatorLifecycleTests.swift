@@ -88,11 +88,18 @@ import VerusMetalCore
     #expect(result.withLock { $0 })
 }
 
-@Test func failedWorkerStopsSessionAndReleasesGenerationBarrier() throws {
+@Test func failedWorkerStopsSessionAndFinalizesAfterEveryWorkerExits() throws {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let logURL = directory.appendingPathComponent("events.jsonl")
     let statistics = StatisticsStore()
     let coordinator = MiningCoordinator(
-        stats: statistics, writer: JSONLEventWriter(path: nil)
+        stats: statistics, writer: JSONLEventWriter(path: logURL.path)
     )
+    coordinator.registerWorkers(2)
     coordinator.start()
     coordinator.handle(.authorized)
     coordinator.handle(.job(try makeJob(generation: 7)))
@@ -110,10 +117,18 @@ import VerusMetalCore
     coordinator.workerDidExit(
         workerID: 0, participantCount: 2, error: "simulated CPU worker failure"
     )
+    #expect(coordinator.isStopped)
+    #expect(statistics.snapshot().state != .failed)
 
     #expect(group.wait(timeout: .now() + 2) == .success)
     #expect(result.withLock { $0 })
-    #expect(coordinator.isStopped)
+    coordinator.workerDidExit(workerID: 1, participantCount: 2)
+
     #expect(statistics.snapshot().state == .failed)
     #expect(statistics.snapshot().lastError == "simulated CPU worker failure")
+    let raw = try String(contentsOf: logURL, encoding: .utf8)
+    let finalEvents = raw.split(separator: "\n").filter {
+        $0.contains("\"type\":\"session_ended\"")
+    }
+    #expect(finalEvents.count == 1)
 }
