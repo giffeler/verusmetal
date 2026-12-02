@@ -14,20 +14,23 @@ The app is organized into three touch-first tabs:
   current session details, and a large start/stop control.
 - **Settings:** Eco / Balanced / High Performance profiles, advanced CPU worker limits, GPU dispatch batch size and detected hardware capabilities, persisted between launches.
 
+The pool endpoint is blank by default. Prefer `stratum+tls://` when the pool
+supports TLS; `stratum+tcp://` is accepted only when explicitly entered and is
+unencrypted. The app does not silently fall back from TLS to plaintext.
+
 Inputs disable autocorrection and capitalization where appropriate. The pool
 field uses the URL keyboard, wallet input uses an ASCII keyboard, and the form
 supports interactive keyboard dismissal and a Done control. Settings are locked
-while mining is active so the worker layout cannot change mid-job.
+while mining or shutting down so the worker layout cannot change mid-job.
 
 ## CPU/GPU scheduling
 
 The app allows GPU-only mode or a configurable number of CPU worker threads.
 The maximum exposed setting is derived from the currently active processor
 count, capped by the total processor count, and reserves one active processor
-for iOS and UI scheduling. The app does not pin threads
-to physical cores because iOS does not expose supported core-affinity controls. iOS does not let an
-ordinary app pin a worker to a specific physical core; the setting controls
-concurrent worker threads, not hardware-core affinity.
+for iOS and UI scheduling. The app does not pin threads to physical cores because iOS does not expose
+supported core-affinity controls; the setting controls concurrent worker
+threads, not hardware-core affinity.
 
 For a selected CPU worker count N, each CPU worker searches one nonce residue
 class from 0 through N-1, and the GPU searches residue class N, all with stride
