@@ -222,6 +222,7 @@ final class IOSMinerController: ObservableObject {
             isRunning = false
             UIApplication.shared.isIdleTimerDisabled = false
             status = "Mining stopped to protect the iPhone from overheating."
+            if let statistics { snapshot = statistics.snapshot() }
             refreshTimer?.invalidate()
             refreshTimer = nil
             return
