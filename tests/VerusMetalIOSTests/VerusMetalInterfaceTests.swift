@@ -27,8 +27,9 @@ final class VerusMetalInterfaceTests: XCTestCase {
         if nextKey.exists { nextKey.tap() }
         walletField.tap()
         XCTAssertTrue(app.keyboards.firstMatch.exists)
-        let doneButton = app.buttons["Done"]
-        if doneButton.exists { doneButton.tap() }
+        let doneButton = app.buttons["keyboardDoneButton"]
+        XCTAssertTrue(doneButton.waitForExistence(timeout: 5))
+        doneButton.tap()
 
         let settingsTab = app.tabBars.buttons["Settings"]
         XCTAssertTrue(settingsTab.exists)
