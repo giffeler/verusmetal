@@ -321,6 +321,7 @@ final class IOSMinerController: ObservableObject {
         var workerFailure: String?
         defer { coordinator.workerDidExit(workerID: workerIndex, participantCount: Int(stride), error: workerFailure) }
         do {
+            guard !coordinator.isStopped else { return }
             let solver = try MetalVerusSolver(batchSize: batchSize)
             stats.update { $0.device = solver.device.name }
             var accumulator = SearchStatisticsAccumulator()
