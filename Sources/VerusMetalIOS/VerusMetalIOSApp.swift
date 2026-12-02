@@ -330,6 +330,8 @@ final class IOSMinerController: ObservableObject {
 
             while !coordinator.isStopped {
                 guard let job = coordinator.nextWork(workerID: workerIndex, participantCount: Int(stride)) else {
+                    accumulator.flush()?.record(in: stats)
+                    stats.update { $0.hashrate = 0 }
                     Thread.sleep(forTimeInterval: 0.05)
                     continue
                 }
