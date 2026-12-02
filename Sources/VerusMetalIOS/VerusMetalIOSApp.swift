@@ -948,6 +948,7 @@ private struct MiningScreen: View {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button("Done") { focusedField = nil }
+                    .accessibilityIdentifier("keyboardDoneButton")
             }
         }
         .navigationTitle("Mining")
