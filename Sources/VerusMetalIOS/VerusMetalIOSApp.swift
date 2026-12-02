@@ -504,6 +504,7 @@ private enum PerformanceProfile: String, CaseIterable, Identifiable {
 private struct DeviceHardwareProfile {
     let modelIdentifier: String
     let logicalCPUCount: Int
+    let activeCPUCount: Int
     let maximumCPUWorkerThreads: Int
     let gpuName: String
     let gpuMaximumThreadsPerThreadgroup: Int
@@ -517,11 +518,15 @@ private struct DeviceHardwareProfile {
         let identifierBytes = machine.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
         let identifier = String(decoding: identifierBytes, as: UTF8.self)
         let gpu = MTLCreateSystemDefaultDevice()
-        let logicalCPUCount = max(1, ProcessInfo.processInfo.processorCount)
+        let processInfo = ProcessInfo.processInfo
+        let logicalCPUCount = max(1, processInfo.processorCount)
+        let activeCPUCount = min(logicalCPUCount, max(1, processInfo.activeProcessorCount))
         return DeviceHardwareProfile(
             modelIdentifier: identifier.isEmpty ? "Unknown" : identifier,
             logicalCPUCount: logicalCPUCount,
-            maximumCPUWorkerThreads: max(0, logicalCPUCount - 1),
+            activeCPUCount: activeCPUCount,
+            // Leave one currently active processor available for iOS scheduling and UI work.
+            maximumCPUWorkerThreads: max(0, activeCPUCount - 1),
             gpuName: gpu?.name ?? "Metal unavailable",
             gpuMaximumThreadsPerThreadgroup: gpu.map { Int($0.maxThreadsPerThreadgroup.width) } ?? 0,
             recommendedGPUWorkingSetBytes: gpu?.recommendedMaxWorkingSetSize ?? 0
@@ -876,6 +881,8 @@ private struct SettingsScreen: View {
                 .disabled(isMining || maximumWorkers == 0)
                 LabeledContent("Logical processors reported by iOS",
                                value: "\(hardware.logicalCPUCount)")
+                LabeledContent("Currently active processors",
+                               value: "\(hardware.activeCPUCount)")
                 LabeledContent("Maximum CPU worker threads",
                                value: "\(hardware.maximumCPUWorkerThreads)")
                 Text("Worker threads are not pinned to physical cores by iOS. The app caps worker threads one below the reported processor count to leave scheduling headroom for iOS and the UI; the system still decides where threads run.")
