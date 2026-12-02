@@ -108,10 +108,19 @@ final class MiningCoordinator: @unchecked Sendable {
                                   "clean_jobs":String(incoming.cleanJobs)])
             condition.broadcast()
         case .shareSubmitted(let share):
-            stats.update { $0.submitted += 1 }
+            stats.update { $0.submitted += 1; $0.pendingShares += 1 }
             emit("share_submitted", share.telemetryFields)
+        case .shareAbandoned(let share):
+            stats.update {
+                $0.pendingShares = $0.pendingShares > 0 ? $0.pendingShares - 1 : 0
+                $0.abandonedShares += 1
+            }
+            emit("share_abandoned", share.telemetryFields)
         case .shareResult(let share, let accepted, let message, let responseMilliseconds):
-            stats.update { if accepted { $0.accepted += 1 } else { $0.rejected += 1; $0.lastError = message } }
+            stats.update {
+                $0.pendingShares = $0.pendingShares > 0 ? $0.pendingShares - 1 : 0
+                if accepted { $0.accepted += 1 } else { $0.rejected += 1; $0.lastError = message }
+            }
             var fields = share.telemetryFields
             fields["response_ms"] = String(responseMilliseconds)
             if let message { fields["reason"] = message }
