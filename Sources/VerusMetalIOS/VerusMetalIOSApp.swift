@@ -70,6 +70,8 @@ final class IOSMinerController: ObservableObject {
             // This conservative starting point avoids the original 256 MiB allocation.
             DispatchQueue.global(qos: .userInitiated).async {
                 Self.runMiner(stats: stats, coordinator: coordinator, batchSize: 512)
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
                 Self.runCPUMiner(stats: stats, coordinator: coordinator)
             }
         } catch {
