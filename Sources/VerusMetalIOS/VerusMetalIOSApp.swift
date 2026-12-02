@@ -273,6 +273,9 @@ final class IOSMinerController: ObservableObject {
         case .stopped: status = "Mining stopped."; finishUI()
         case .failed: status = "Mining failed: \(snapshot.lastError ?? "unknown error")"; finishUI()
         }
+        if isRunning && runtimeIsThrottled {
+            status = "Mining on \(snapshot.device) — adaptive load reduction active."
+        }
     }
 
     private func refreshBattery() {
@@ -805,10 +808,13 @@ private struct SettingsScreen: View {
                 LabeledContent("Metal GPU", value: hardware.gpuName)
                 LabeledContent("SIMD execution width",
                                value: hardware.gpuSIMDWidth > 0 ? "\(hardware.gpuSIMDWidth)" : "Unavailable")
+                LabeledContent("Metal search workers", value: "1")
                 LabeledContent("Maximum threads per threadgroup",
                                value: hardware.gpuMaximumThreadsPerThreadgroup > 0 ? "\(hardware.gpuMaximumThreadsPerThreadgroup)" : "Unavailable")
                 LabeledContent("Recommended GPU working set",
-                               value: ByteCountFormatter.string(fromByteCount: Int64(clamping: hardware.recommendedGPUWorkingSetBytes), countStyle: .memory))
+                               value: hardware.recommendedGPUWorkingSetBytes > 0
+                                ? ByteCountFormatter.string(fromByteCount: Int64(clamping: hardware.recommendedGPUWorkingSetBytes), countStyle: .memory)
+                                : "Unavailable")
                 Picker("GPU batch size", selection: Binding(
                     get: { gpuBatchSize },
                     set: { gpuBatchSize = $0; performanceProfileRaw = PerformanceProfile.custom.rawValue }
