@@ -102,7 +102,11 @@ jobs:
           data = json.load(sys.stdin)
           devices = [d for group in data.get("devices", {}).values() for d in group
                      if d.get("isAvailable") and d.get("name", "").startswith("iPhone")]
-          devices.sort(key=lambda d: ("mini" not in d["name"].lower(), d["name"]))
+          devices.sort(key=lambda d: (
+              "mini" not in d["name"].lower(),
+              "se" not in d["name"].lower(),
+              d["name"]
+          ))
           print(devices[0]["udid"] if devices else "")
           ')"
           test -n "$SIMULATOR_ID"
