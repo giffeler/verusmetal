@@ -157,9 +157,10 @@ final class IOSMinerController: ObservableObject {
                     self?.status = "CPU and Metal self-tests passed."
                 }
             } catch {
+                let message = error.localizedDescription
                 Task { @MainActor [weak self] in
                     self?.isTesting = false
-                    self?.status = "Self-test failed: \(error.localizedDescription)"
+                    self?.status = "Self-test failed: \(message)"
                 }
             }
         }
