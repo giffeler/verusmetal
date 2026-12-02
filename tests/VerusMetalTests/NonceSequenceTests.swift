@@ -1,4 +1,5 @@
 import Testing
+@testable import VerusMetalCore
 
 @Test func cpuAndMetalNonceResidueClassesDoNotOverlap() throws {
     let workerCount = 2
@@ -51,5 +52,20 @@ import Testing
     var sequence = NonceSequence(start: 8, maximum: 7, stride: 1)
     #expect(throws: VerusError.self) {
         try sequence.takeUpTo(1)
+    }
+}
+
+@Test func metalSearchPreservesStridedNonceMapping() throws {
+    let solver = try MetalVerusSolver(batchSize: 4, validation: true)
+    let job = try makeJob()
+    let first: UInt64 = 2
+    let step: UInt64 = 3
+    let result = try solver.search(job: job, firstNonce: first,
+                                   count: 4, nonceStep: step)
+    #expect(result.candidates.count == 4)
+    for (index, candidate) in result.candidates.enumerated() {
+        let expectedNonce = first + UInt64(index) * step
+        #expect(candidate.nonce == expectedNonce)
+        #expect(candidate.digest == VerusHash.digest(try job.input(nonce: expectedNonce)))
     }
 }
