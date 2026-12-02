@@ -139,7 +139,12 @@ final class IOSMinerController: ObservableObject {
         guard !isRunning, !isTesting else { return }
         isTesting = true
         status = "Running CPU / Metal tests…"
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        let updateUI: @MainActor @Sendable (String) -> Void = { [weak self] message in
+            guard let self else { return }
+            self.isTesting = false
+            self.status = message
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let solver = try MetalVerusSolver(batchSize: 1, validation: true)
                 let base = (0..<65).map { UInt8(truncatingIfNeeded: $0) }
@@ -178,14 +183,12 @@ final class IOSMinerController: ObservableObject {
                 }
 
                 Task { @MainActor in
-                    self?.isTesting = false
-                    self?.status = "CPU and Metal self-tests passed."
+                    updateUI("CPU and Metal self-tests passed.")
                 }
             } catch {
                 let message = error.localizedDescription
                 Task { @MainActor in
-                    self?.isTesting = false
-                    self?.status = "Self-test failed: \(message)"
+                    updateUI("Self-test failed: \(message)")
                 }
             }
         }
