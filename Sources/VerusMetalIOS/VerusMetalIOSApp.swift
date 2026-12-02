@@ -106,6 +106,15 @@ final class IOSMinerController: ObservableObject {
     private func refresh() {
         guard let statistics else { return }
         snapshot = statistics.snapshot()
+        if isRunning && snapshot.thermalState >= ProcessInfo.ThermalState.serious.rawValue {
+            coordinator?.stop()
+            isRunning = false
+            UIApplication.shared.isIdleTimerDisabled = false
+            status = "Mining stopped to protect the iPhone from overheating."
+            refreshTimer?.invalidate()
+            refreshTimer = nil
+            return
+        }
         switch snapshot.state {
         case .connecting: status = "Connecting to pool…"
         case .authorized: status = "Authorized; waiting for a mining job…"
@@ -177,6 +186,16 @@ struct ContentView: View {
     @State private var wallet = ""
     @State private var password = "x"
 
+    private var thermalDescription: String {
+        switch miner.snapshot.thermalState {
+        case ProcessInfo.ThermalState.nominal.rawValue: return "Nominal"
+        case ProcessInfo.ThermalState.fair.rawValue: return "Fair"
+        case ProcessInfo.ThermalState.serious.rawValue: return "Serious"
+        case ProcessInfo.ThermalState.critical.rawValue: return "Critical"
+        default: return "Unknown"
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -198,7 +217,7 @@ struct ContentView: View {
                     LabeledContent("Accepted shares", value: String(miner.snapshot.accepted))
                     LabeledContent("Rejected shares", value: String(miner.snapshot.rejected))
                     LabeledContent("Submitted shares", value: String(miner.snapshot.submitted))
-                    LabeledContent("Thermal state", value: String(miner.snapshot.thermalState))
+                    LabeledContent("Thermal state", value: thermalDescription)
                 }
 
                 Section {
