@@ -30,6 +30,11 @@ final class IOSMinerController: ObservableObject {
     private var coordinator: MiningCoordinator?
     private var refreshTimer: Timer?
 
+    init() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        refreshBattery()
+    }
+
     func start(pool: String, wallet: String, password: String,
                cpuWorkers requestedWorkers: Int, gpuBatchSize requestedBatch: Int) {
         guard !isRunning, !isTesting else { return }
