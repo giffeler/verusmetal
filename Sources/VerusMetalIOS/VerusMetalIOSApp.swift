@@ -9,11 +9,9 @@ struct VerusMetalIOSApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(miner: miner)
+            MinerRootView(miner: miner)
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .background {
-                        miner.stopForBackground()
-                    }
+                    if phase == .background { miner.stopForBackground() }
                 }
         }
     }
@@ -30,29 +28,31 @@ final class IOSMinerController: ObservableObject {
     private var coordinator: MiningCoordinator?
     private var refreshTimer: Timer?
 
-    func start(pool: String, wallet: String, password: String) {
+    func start(pool: String, wallet: String, password: String,
+               cpuWorkers requestedWorkers: Int, gpuBatchSize requestedBatch: Int) {
         guard !isRunning, !isTesting else { return }
         let endpoint = pool.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = wallet.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !endpoint.isEmpty else { status = "Enter a pool address."; return }
         guard VerusAddress.isValid(address) else {
             status = "Wallet address is not a valid Verus transparent address."
             return
         }
 
+        let maximumWorkers = min(4, max(0, ProcessInfo.processInfo.activeProcessorCount - 1))
+        let workerCount = min(max(0, requestedWorkers), maximumWorkers)
+        let batchSize = [128, 256, 512, 1024].contains(requestedBatch) ? requestedBatch : 512
+
         do {
             let stats = StatisticsStore()
             let writer = JSONLEventWriter(path: nil)
             let coordinator = MiningCoordinator(
-                stats: stats,
-                writer: writer,
-                batchSize: 512,
-                telemetryInterval: 30,
-                onMessage: { _ in },
+                stats: stats, writer: writer, batchSize: batchSize,
+                telemetryInterval: 30, onMessage: { _ in },
                 onStartupStatus: { _ in }
             )
             let client = try VerusStratumClient(
-                url: endpoint,
-                user: address,
+                url: endpoint, user: address,
                 password: password.isEmpty ? "x" : password
             ) { [weak coordinator] event in
                 coordinator?.handle(event)
@@ -66,13 +66,21 @@ final class IOSMinerController: ObservableObject {
             coordinator.start()
             startRefreshing()
 
-            // 512 nonces reserve about 4 MiB for the cached per-nonce GPU workspace.
-            // This conservative starting point avoids the original 256 MiB allocation.
+            // CPU workers own residue classes 0..<workerCount; Metal owns workerCount.
+            // All workers use the same stride, so no nonce is searched twice.
+            let stride = UInt64(workerCount + 1)
             DispatchQueue.global(qos: .userInitiated).async {
-                Self.runMiner(stats: stats, coordinator: coordinator, batchSize: 512)
+                Self.runMetalWorker(stats: stats, coordinator: coordinator,
+                                    batchSize: batchSize, workerIndex: workerCount,
+                                    stride: stride)
             }
-            DispatchQueue.global(qos: .userInitiated).async {
-                Self.runCPUMiner(stats: stats, coordinator: coordinator)
+            if workerCount > 0 {
+                for index in 0..<workerCount {
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        Self.runCPUWorker(stats: stats, coordinator: coordinator,
+                                          workerIndex: index, stride: stride)
+                    }
+                }
             }
         } catch {
             status = error.localizedDescription
@@ -80,65 +88,73 @@ final class IOSMinerController: ObservableObject {
         }
     }
 
+    func stop() {
+        guard isRunning else { return }
+        coordinator?.finish()
+        isRunning = false
+        UIApplication.shared.isIdleTimerDisabled = false
+        status = "Mining stopped."
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        if let statistics { snapshot = statistics.snapshot() }
+    }
+
+    func stopForBackground() {
+        guard isRunning else { return }
+        coordinator?.finish()
+        isRunning = false
+        UIApplication.shared.isIdleTimerDisabled = false
+        status = "Mining stopped because iOS moved the app to the background."
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        if let statistics { snapshot = statistics.snapshot() }
+    }
+
     func runSelfTest() {
         guard !isRunning, !isTesting else { return }
         isTesting = true
-        status = "Running CPU/Metal known-answer test…"
+        status = "Running CPU / Metal tests…"
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let solver = try MetalVerusSolver(batchSize: 1, validation: true)
-                let input = (0..<64).map { UInt8(truncatingIfNeeded: $0) }
-                let expected = VerusHash.digest(input)
-                let cachedBatch = try solver.search(
-                    input: input,
-                    nonceOffset: 0,
-                    nonceBytes: 0,
-                    target: .max,
-                    count: 1
+                let base = (0..<65).map { UInt8(truncatingIfNeeded: $0) }
+
+                // Cached path: nonce space is empty, so input is hashed as-is.
+                let cachedExpected = VerusHash.digest(Array(base.prefix(64)))
+                let cached = try solver.search(
+                    input: Array(base.prefix(64)), nonceOffset: 0,
+                    nonceBytes: 0, target: .max, count: 1
                 )
-                guard cachedBatch.candidates.count == 1,
-                      cachedBatch.candidates[0].digest == expected else {
-                    throw VerusError.invalid("CPU and cached Metal digests differ")
+                guard cached.candidates.first?.digest == cachedExpected else {
+                    throw VerusError.invalid("Cached Metal result differs from CPU reference.")
                 }
 
-                var stridedInput = (0..<65).map { UInt8(truncatingIfNeeded: $0) }
-                stridedInput[64] = 2
-                let stridedExpected = VerusHash.digest(stridedInput)
-                let stridedBatch = try solver.search(
-                    input: (0..<65).map { UInt8(truncatingIfNeeded: $0) },
-                    nonceOffset: 64,
-                    nonceBytes: 1,
-                    target: .max,
-                    firstNonce: 2,
-                    count: 1,
-                    nonceStep: 2
-                )
-                guard stridedBatch.candidates.count == 1,
-                      stridedBatch.candidates[0].nonce == 2,
-                      stridedBatch.candidates[0].digest == stridedExpected else {
-                    throw VerusError.invalid("CPU and strided Metal digests differ")
-                }
-
-                var fullInput = input
+                // Full path: nonce is inside the first 32-byte block.
+                var fullInput = Array(base.prefix(64))
                 fullInput[0] = 2
-                let fullExpected = VerusHash.digest(fullInput)
-                let fullBatch = try solver.search(
-                    input: input,
-                    nonceOffset: 0,
-                    nonceBytes: 1,
-                    target: .max,
-                    firstNonce: 2,
-                    count: 1,
-                    nonceStep: 2
+                let full = try solver.search(
+                    input: Array(base.prefix(64)), nonceOffset: 0,
+                    nonceBytes: 1, target: .max, firstNonce: 2,
+                    count: 1, nonceStep: 2
                 )
-                guard fullBatch.candidates.count == 1,
-                      fullBatch.candidates[0].nonce == 2,
-                      fullBatch.candidates[0].digest == fullExpected else {
-                    throw VerusError.invalid("CPU and full-path Metal digests differ")
+                guard full.candidates.first?.digest == VerusHash.digest(fullInput) else {
+                    throw VerusError.invalid("Full-input Metal result differs from CPU reference.")
                 }
+
+                // Cached overlay path: nonce is in the final partial block.
+                var overlayInput = base
+                overlayInput[64] = 2
+                let overlay = try solver.search(
+                    input: base, nonceOffset: 64, nonceBytes: 1,
+                    target: .max, firstNonce: 2, count: 1, nonceStep: 2
+                )
+                guard overlay.candidates.first?.digest == VerusHash.digest(overlayInput) else {
+                    throw VerusError.invalid("Cached nonce-overlay result differs from CPU reference.")
+                }
+
                 Task { @MainActor [weak self] in
                     self?.isTesting = false
-                    self?.status = "CPU/Metal self-test passed on this device."
+                    self?.status = "CPU and Metal self-tests passed."
                 }
             } catch {
                 Task { @MainActor [weak self] in
@@ -147,26 +163,6 @@ final class IOSMinerController: ObservableObject {
                 }
             }
         }
-    }
-
-    func stop() {
-        coordinator?.stop()
-        isRunning = false
-        UIApplication.shared.isIdleTimerDisabled = false
-        status = "Stopping mining…"
-        refreshTimer?.invalidate()
-        refreshTimer = nil
-        if let statistics { snapshot = statistics.snapshot() }
-    }
-
-    func stopForBackground() {
-        guard isRunning else { return }
-        coordinator?.stop()
-        isRunning = false
-        UIApplication.shared.isIdleTimerDisabled = false
-        status = "Mining stopped because iOS moved the app to the background. Keep the app open to mine."
-        refreshTimer?.invalidate()
-        refreshTimer = nil
     }
 
     private func startRefreshing() {
@@ -180,7 +176,7 @@ final class IOSMinerController: ObservableObject {
         guard let statistics else { return }
         snapshot = statistics.snapshot()
         if isRunning && snapshot.thermalState >= ProcessInfo.ThermalState.serious.rawValue {
-            coordinator?.stop()
+            coordinator?.finish()
             isRunning = false
             UIApplication.shared.isIdleTimerDisabled = false
             status = "Mining stopped to protect the iPhone from overheating."
@@ -190,15 +186,11 @@ final class IOSMinerController: ObservableObject {
         }
         switch snapshot.state {
         case .connecting: status = "Connecting to pool…"
-        case .authorized: status = "Authorized; waiting for a mining job…"
+        case .authorized: status = "Connected; waiting for a job…"
         case .mining: status = "Mining on \(snapshot.device)…"
         case .disconnected: status = "Disconnected: \(snapshot.lastError ?? "reconnecting")"
-        case .stopped:
-            status = "Mining stopped."
-            finishUI()
-        case .failed:
-            status = "Mining failed: \(snapshot.lastError ?? "unknown error")"
-            finishUI()
+        case .stopped: status = "Mining stopped."; finishUI()
+        case .failed: status = "Mining failed: \(snapshot.lastError ?? "unknown error")"; finishUI()
         }
     }
 
@@ -209,177 +201,387 @@ final class IOSMinerController: ObservableObject {
         refreshTimer = nil
     }
 
-    nonisolated private static func runMiner(
-        stats: StatisticsStore,
-        coordinator: MiningCoordinator,
-        batchSize: Int
+    nonisolated private static func runMetalWorker(
+        stats: StatisticsStore, coordinator: MiningCoordinator,
+        batchSize: Int, workerIndex: Int, stride: UInt64
     ) {
         do {
             let solver = try MetalVerusSolver(batchSize: batchSize)
             stats.update { $0.device = solver.device.name }
             var accumulator = SearchStatisticsAccumulator()
-            var nonceSequence = NonceSequence(start: 1, maximum: .max, stride: 2)
-            var nonceGeneration: UInt64?
+            var sequence = NonceSequence(start: UInt64(workerIndex), maximum: .max, stride: stride)
+            var generation: UInt64?
 
             while !coordinator.isStopped {
                 guard let job = coordinator.nextWork() else { continue }
-                if nonceGeneration != job.generation {
-                    nonceSequence = NonceSequence(start: 1, maximum: job.maximumNonce, stride: 2)
-                    nonceGeneration = job.generation
+                if generation != job.generation {
+                    sequence = NonceSequence(start: UInt64(workerIndex),
+                                              maximum: job.maximumNonce, stride: stride)
+                    generation = job.generation
+                    accumulator.flush()?.record(in: stats)
                 }
-
                 var count = batchSize
-                let firstNonce: UInt64
-                do {
-                    firstNonce = try nonceSequence.take(count)
-                } catch {
+                let first: UInt64
+                do { first = try sequence.take(count) }
+                catch {
                     count = 1
-                    do {
-                        firstNonce = try nonceSequence.take(count)
-                    } catch {
+                    do { first = try sequence.take(count) }
+                    catch {
                         while coordinator.isCurrent(job) && !coordinator.isStopped {
-                            Thread.sleep(forTimeInterval: 0.2)
+                            Thread.sleep(forTimeInterval: 0.1)
                         }
                         continue
                     }
                 }
-                let batch = try solver.search(job: job, firstNonce: firstNonce,
-                                              count: count, nonceStep: 2)
+                let batch = try solver.search(job: job, firstNonce: first,
+                                              count: count, nonceStep: stride)
                 accumulator.append(batch)?.record(in: stats)
                 for candidate in batch.candidates {
                     try coordinator.submit(candidate, for: job)
                 }
             }
             accumulator.flush()?.record(in: stats)
-            coordinator.finish()
         } catch {
-            stats.update {
-                $0.lastError = error.localizedDescription
-                $0.state = .failed
-            }
+            stats.update { $0.lastError = error.localizedDescription; $0.state = .failed }
             coordinator.finish(failed: true)
         }
     }
 
-    /// One conservative CPU worker searches even nonces while Metal searches odd nonces.
-    /// The two sequences are disjoint for every job generation.
-    nonisolated private static func runCPUMiner(
-        stats: StatisticsStore,
-        coordinator: MiningCoordinator
+    nonisolated private static func runCPUWorker(
+        stats: StatisticsStore, coordinator: MiningCoordinator,
+        workerIndex: Int, stride: UInt64
     ) {
         do {
-            var nonceSequence = NonceSequence(start: 0, maximum: .max, stride: 2)
-            var nonceGeneration: UInt64?
+            let firstNonce = UInt64(workerIndex)
+            var sequence = NonceSequence(start: firstNonce, maximum: .max, stride: stride)
+            var generation: UInt64?
+            var hashes: UInt64 = 0
+            var sampleStart = ProcessInfo.processInfo.systemUptime
+            var publishedRate = 0.0
+
+            defer {
+                stats.update { $0.cpuHashrate = max(0, $0.cpuHashrate - publishedRate) }
+            }
 
             while !coordinator.isStopped {
                 guard let job = coordinator.nextWork() else { continue }
-                if nonceGeneration != job.generation {
-                    nonceSequence = NonceSequence(start: 0, maximum: job.maximumNonce, stride: 2)
-                    nonceGeneration = job.generation
+                if generation != job.generation {
+                    sequence = NonceSequence(start: firstNonce, maximum: job.maximumNonce,
+                                             stride: stride)
+                    generation = job.generation
                 }
-
                 let nonce: UInt64
-                do {
-                    nonce = try nonceSequence.take(1)
-                } catch {
+                do { nonce = try sequence.take(1) }
+                catch {
                     while coordinator.isCurrent(job) && !coordinator.isStopped {
-                        Thread.sleep(forTimeInterval: 0.2)
+                        Thread.sleep(forTimeInterval: 0.1)
                     }
                     continue
                 }
 
-                let started = ProcessInfo.processInfo.systemUptime
                 let digest = VerusHash.digest(try job.input(nonce: nonce))
-                let elapsed = max(0.000001, ProcessInfo.processInfo.systemUptime - started)
-                stats.update {
-                    $0.cpuNonces += 1
-                    let sampleRate = 1.0 / elapsed
-                    $0.cpuHashrate = $0.cpuHashrate == 0
-                        ? sampleRate
-                        : ($0.cpuHashrate * 0.8 + sampleRate * 0.2)
+                hashes += 1
+                stats.update { $0.cpuNonces += 1 }
+                let now = ProcessInfo.processInfo.systemUptime
+                let elapsed = now - sampleStart
+                if elapsed >= 1 {
+                    let newRate = Double(hashes) / elapsed
+                    stats.update { $0.cpuHashrate = max(0, $0.cpuHashrate + newRate - publishedRate) }
+                    publishedRate = newRate
+                    hashes = 0
+                    sampleStart = now
                 }
-
                 if VerusHash.meetsTarget(digest, job.target) {
                     try coordinator.submit(
                         Candidate(nonce: nonce, digest: digest),
-                        for: job,
-                        alreadyVerifiedByCPU: true
+                        for: job, alreadyVerifiedByCPU: true
                     )
                 }
             }
         } catch {
-            stats.update {
-                $0.lastError = error.localizedDescription
-                $0.state = .failed
-            }
+            stats.update { $0.lastError = error.localizedDescription; $0.state = .failed }
             coordinator.finish(failed: true)
         }
     }
 }
 
-struct ContentView: View {
-    @ObservedObject var miner: IOSMinerController
-    @State private var pool = "stratum+tcp://eu.luckpool.net:3956"
-    @State private var wallet = ""
-    @State private var password = "x"
+private enum MinerTab: Hashable { case overview, mining, settings }
 
-    private var thermalDescription: String {
+private struct MinerRootView: View {
+    @ObservedObject var miner: IOSMinerController
+    @State private var selectedTab: MinerTab = .overview
+    @AppStorage("verusmetal.cpuWorkers") private var cpuWorkers = 1
+    @AppStorage("verusmetal.gpuBatchSize") private var gpuBatchSize = 256
+
+    private var maximumWorkers: Int {
+        min(4, max(0, ProcessInfo.processInfo.activeProcessorCount - 1))
+    }
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            NavigationStack {
+                OverviewScreen(miner: miner, cpuWorkers: cpuWorkers,
+                               onSelfTest: miner.runSelfTest)
+            }
+            .tabItem { Label("Overview", systemImage: "chart.xyaxis.line") }
+            .tag(MinerTab.overview)
+
+            NavigationStack {
+                MiningScreen(miner: miner, cpuWorkers: cpuWorkers,
+                             gpuBatchSize: gpuBatchSize,
+                             onStart: { pool, wallet, password in
+                    miner.start(pool: pool, wallet: wallet, password: password,
+                                cpuWorkers: cpuWorkers, gpuBatchSize: gpuBatchSize)
+                }, onStop: miner.stop)
+            }
+            .tabItem { Label("Mining", systemImage: "cpu") }
+            .tag(MinerTab.mining)
+
+            NavigationStack {
+                SettingsScreen(cpuWorkers: $cpuWorkers,
+                               gpuBatchSize: $gpuBatchSize,
+                               maximumWorkers: maximumWorkers,
+                               isMining: miner.isRunning)
+            }
+            .tabItem { Label("Settings", systemImage: "slider.horizontal.3") }
+            .tag(MinerTab.settings)
+        }
+        .tint(.indigo)
+        .onAppear {
+            cpuWorkers = min(max(0, cpuWorkers), maximumWorkers)
+            if ![128, 256, 512, 1024].contains(gpuBatchSize) { gpuBatchSize = 256 }
+        }
+    }
+}
+
+private struct OverviewScreen: View {
+    @ObservedObject var miner: IOSMinerController
+    let cpuWorkers: Int
+    let onSelfTest: () -> Void
+
+    private var thermalText: String {
         switch miner.snapshot.thermalState {
-        case ProcessInfo.ThermalState.nominal.rawValue: return "Nominal"
-        case ProcessInfo.ThermalState.fair.rawValue: return "Fair"
-        case ProcessInfo.ThermalState.serious.rawValue: return "Serious"
-        case ProcessInfo.ThermalState.critical.rawValue: return "Critical"
-        default: return "Unknown"
+        case ProcessInfo.ThermalState.nominal.rawValue: "Normal"
+        case ProcessInfo.ThermalState.fair.rawValue: "Warm"
+        case ProcessInfo.ThermalState.serious.rawValue: "Hot"
+        case ProcessInfo.ThermalState.critical.rawValue: "Critical"
+        default: "Unknown"
         }
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Mining pool") {
-                    TextField("stratum+tcp://host:port", text: $pool)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    TextField("Verus transparent wallet address", text: $wallet)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("Pool password", text: $password)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("VerusMetal").font(.largeTitle.bold())
+                    Text("Native CPU + Metal mining").font(.subheadline).foregroundStyle(.secondary)
                 }
-
-                Section("Miner status") {
-                    Text(miner.status)
-                    LabeledContent("GPU", value: miner.snapshot.device.isEmpty ? "Not initialized" : miner.snapshot.device)
-                    LabeledContent("GPU hash rate", value: String(format: "%.3f MH/s", miner.snapshot.hashrate / 1_000_000))
-                    LabeledContent("CPU hash rate", value: String(format: "%.1f H/s", miner.snapshot.cpuHashrate))
-                    LabeledContent("CPU hashes", value: String(miner.snapshot.cpuNonces))
-                    LabeledContent("Accepted shares", value: String(miner.snapshot.accepted))
-                    LabeledContent("Rejected shares", value: String(miner.snapshot.rejected))
-                    LabeledContent("Submitted shares", value: String(miner.snapshot.submitted))
-                    LabeledContent("Thermal state", value: thermalDescription)
-                }
-
-                Section {
-                    Button("Run GPU self-test") { miner.runSelfTest() }
-                        .disabled(miner.isRunning || miner.isTesting)
-                    if miner.isRunning {
-                        Button("Stop mining", role: .destructive) { miner.stop() }
-                    } else {
-                        Button("Start mining") {
-                            miner.start(pool: pool, wallet: wallet, password: password)
-                        }
-                        .disabled(miner.isTesting)
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack {
+                        Circle().fill(miner.isRunning ? .green : .secondary).frame(width: 9, height: 9)
+                        Text(miner.isRunning ? "MINING SESSION" : "MINER STATUS")
+                            .font(.caption.bold()).tracking(1)
+                        Spacer()
+                        Text(miner.isRunning ? "LIVE" : "IDLE")
+                            .font(.caption.bold()).foregroundStyle(miner.isRunning ? .green : .secondary)
+                    }
+                    Text(miner.status).font(.headline)
+                    if !miner.snapshot.device.isEmpty {
+                        Label(miner.snapshot.device, systemImage: "memorychip")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 20))
 
-                Section {
-                    Text("GPU searches odd nonces while one CPU worker searches even nonces. CPU verifies GPU-found candidates; CPU-found candidates are checked against the share target before submission.")
-                    Text("Mining runs only while this app stays in the foreground. iOS may suspend GPU work after the app is backgrounded.")
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    MetricCard(title: "GPU hashrate",
+                               value: String(format: "%.3f MH/s", miner.snapshot.hashrate / 1_000_000),
+                               icon: "memorychip")
+                    MetricCard(title: "CPU hashrate",
+                               value: String(format: "%.1f H/s", miner.snapshot.cpuHashrate),
+                               icon: "cpu")
+                    MetricCard(title: "Accepted shares", value: "\(miner.snapshot.accepted)",
+                               icon: "checkmark.circle")
+                    MetricCard(title: "Rejected shares", value: "\(miner.snapshot.rejected)",
+                               icon: "xmark.circle")
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Device", systemImage: "iphone").font(.headline)
+                    LabeledContent("CPU workers", value: "\(cpuWorkers)")
+                    LabeledContent("Logical processors",
+                                   value: "\(ProcessInfo.processInfo.activeProcessorCount)")
+                    LabeledContent("Thermal state", value: thermalText)
+                    LabeledContent("Submitted shares", value: "\(miner.snapshot.submitted)")
+                }
+                .padding(16).background(Color.secondary.opacity(0.08),
+                                        in: RoundedRectangle(cornerRadius: 18))
+                Button(action: onSelfTest) {
+                    Label(miner.isTesting ? "Testing…" : "Run device self-test",
+                          systemImage: "checkmark.seal")
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                }
+                .buttonStyle(.bordered)
+                .disabled(miner.isRunning || miner.isTesting)
             }
-            .navigationTitle("VerusMetal")
+            .padding()
+        }
+        .scrollIndicators(.hidden)
+        .navigationTitle("Overview")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct MetricCard: View {
+    let title: String
+    let value: String
+    let icon: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label(title, systemImage: icon).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.title3.monospacedDigit().weight(.semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
+        .padding(14)
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+private struct MiningScreen: View {
+    @ObservedObject var miner: IOSMinerController
+    let cpuWorkers: Int
+    let gpuBatchSize: Int
+    let onStart: (String, String, String) -> Void
+    let onStop: () -> Void
+    @State private var pool = "stratum+tcp://eu.luckpool.net:3956"
+    @State private var wallet = ""
+    @State private var password = "x"
+    @FocusState private var focusedField: Field?
+
+    private enum Field { case pool, wallet, password }
+
+    var body: some View {
+        Form {
+            Section("Pool connection") {
+                TextField("stratum+tcp://host:port", text: $pool)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .keyboardType(.URL).textContentType(.URL)
+                    .submitLabel(.next).focused($focusedField, equals: .pool)
+                    .accessibilityLabel("Mining pool address")
+                TextField("Verus transparent wallet address", text: $wallet)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .keyboardType(.asciiCapable).submitLabel(.next)
+                    .focused($focusedField, equals: .wallet)
+                    .accessibilityLabel("Verus wallet address")
+                SecureField("Pool password", text: $password)
+                    .textInputAutocapitalization(.never).submitLabel(.done)
+                    .focused($focusedField, equals: .password)
+            }
+            Section("Mining profile") {
+                LabeledContent("CPU workers", value: "\(cpuWorkers)")
+                LabeledContent("GPU batch", value: "\(gpuBatchSize)")
+                Text("Change worker count and GPU batch size in Settings before starting.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section("Session") {
+                LabeledContent("Status", value: miner.status)
+                LabeledContent("GPU", value: miner.snapshot.device.isEmpty ? "Not initialized" : miner.snapshot.device)
+                LabeledContent("Accepted", value: "\(miner.snapshot.accepted)")
+                LabeledContent("Rejected", value: "\(miner.snapshot.rejected)")
+                if miner.isRunning {
+                    Button(role: .destructive, action: onStop) {
+                        Label("Stop mining", systemImage: "stop.fill")
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                    }
+                } else {
+                    Button {
+                        focusedField = nil
+                        onStart(pool, wallet, password)
+                    } label: {
+                        Label("Start mining", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                    }
+                    .disabled(miner.isTesting)
+                }
+            }
+            Section {
+                Text("Mining is foreground-only. Keep the app open. iOS will stop the session when it backgrounds or the device becomes too hot.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focusedField = nil }
+            }
+        }
+        .navigationTitle("Mining")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct SettingsScreen: View {
+    @Binding var cpuWorkers: Int
+    @Binding var gpuBatchSize: Int
+    let maximumWorkers: Int
+    let isMining: Bool
+
+    var body: some View {
+        Form {
+            Section("CPU performance") {
+                Picker("CPU worker threads", selection: $cpuWorkers) {
+                    Text("GPU only").tag(0)
+                    ForEach(1...max(1, maximumWorkers), id: \.self) { count in
+                        Text("\(count) worker\(count == 1 ? "" : "s")").tag(count)
+                    }
+                }
+                .disabled(isMining || maximumWorkers == 0)
+                LabeledContent("Available logical processors",
+                               value: "\(ProcessInfo.processInfo.activeProcessorCount)")
+                Text("Workers are software threads, not cores pinned by iOS. More workers can increase heat and reduce GPU performance. Start low and compare measured results.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section("GPU performance") {
+                Picker("GPU batch size", selection: $gpuBatchSize) {
+                    Text("128 · Coolest").tag(128)
+                    Text("256 · Balanced").tag(256)
+                    Text("512 · Faster batches").tag(512)
+                    Text("1024 · Highest memory use").tag(1024)
+                }
+                .disabled(isMining)
+                Text("Larger batches reserve more GPU scratch memory. On compact iPhones, begin with 128 or 256.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section("Device safety") {
+                LabeledContent("Model", value: UIDevice.current.model)
+                LabeledContent("Thermal state", value: thermalDescription)
+                LabeledContent("Low Power Mode",
+                               value: ProcessInfo.processInfo.isLowPowerModeEnabled ? "On" : "Off")
+                Text("The miner stops at serious thermal pressure and whenever iOS backgrounds the app.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if isMining {
+                Section {
+                    Label("Stop mining before changing performance settings.",
+                          systemImage: "pause.circle")
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var thermalDescription: String {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: "Normal"
+        case .fair: "Warm"
+        case .serious: "Hot"
+        case .critical: "Critical"
+        @unknown default: "Unknown"
         }
     }
 }
