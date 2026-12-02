@@ -1,0 +1,219 @@
+import SwiftUI
+import UIKit
+import VerusMetalCoreIOS
+
+@main
+struct VerusMetalIOSApp: App {
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var miner = IOSMinerController()
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView(miner: miner)
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .background {
+                        miner.stopForBackground()
+                    }
+                }
+        }
+    }
+}
+
+@MainActor
+final class IOSMinerController: ObservableObject {
+    @Published private(set) var snapshot = MinerSnapshot()
+    @Published private(set) var status = "Ready"
+    @Published private(set) var isRunning = false
+
+    private var statistics: StatisticsStore?
+    private var coordinator: MiningCoordinator?
+    private var refreshTimer: Timer?
+
+    func start(pool: String, wallet: String, password: String) {
+        guard !isRunning else { return }
+        let endpoint = pool.trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = wallet.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard VerusAddress.isValid(address) else {
+            status = "Wallet address is not a valid Verus transparent address."
+            return
+        }
+
+        do {
+            let stats = StatisticsStore()
+            let writer = JSONLEventWriter(path: nil)
+            let coordinator = MiningCoordinator(
+                stats: stats,
+                writer: writer,
+                batchSize: 512,
+                telemetryInterval: 30,
+                onMessage: { _ in },
+                onStartupStatus: { _ in }
+            )
+            let client = try VerusStratumClient(
+                url: endpoint,
+                user: address,
+                password: password.isEmpty ? "x" : password
+            ) { [weak coordinator] event in
+                coordinator?.handle(event)
+            }
+            coordinator.configure(client: client)
+            self.statistics = stats
+            self.coordinator = coordinator
+            isRunning = true
+            status = "Connecting to pool…"
+            UIApplication.shared.isIdleTimerDisabled = true
+            coordinator.start()
+            startRefreshing()
+
+            // 512 nonces reserve about 4 MiB for the cached per-nonce GPU workspace.
+            // This conservative starting point avoids the original 256 MiB allocation.
+            DispatchQueue.global(qos: .userInitiated).async {
+                Self.runMiner(stats: stats, coordinator: coordinator, batchSize: 512)
+            }
+        } catch {
+            status = error.localizedDescription
+            snapshot.state = .failed
+        }
+    }
+
+    func stop() {
+        coordinator?.stop()
+        isRunning = false
+        UIApplication.shared.isIdleTimerDisabled = false
+        status = "Stopping mining…"
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        if let statistics { snapshot = statistics.snapshot() }
+    }
+
+    func stopForBackground() {
+        guard isRunning else { return }
+        coordinator?.stop()
+        isRunning = false
+        UIApplication.shared.isIdleTimerDisabled = false
+        status = "Mining stopped because iOS moved the app to the background. Keep the app open to mine."
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+    }
+
+    private func startRefreshing() {
+        refreshTimer?.invalidate()
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refresh() }
+        }
+    }
+
+    private func refresh() {
+        guard let statistics else { return }
+        snapshot = statistics.snapshot()
+        switch snapshot.state {
+        case .connecting: status = "Connecting to pool…"
+        case .authorized: status = "Authorized; waiting for a mining job…"
+        case .mining: status = "Mining on \(snapshot.device)…"
+        case .disconnected: status = "Disconnected: \(snapshot.lastError ?? "reconnecting")"
+        case .stopped:
+            status = "Mining stopped."
+            finishUI()
+        case .failed:
+            status = "Mining failed: \(snapshot.lastError ?? "unknown error")"
+            finishUI()
+        }
+    }
+
+    private func finishUI() {
+        isRunning = false
+        UIApplication.shared.isIdleTimerDisabled = false
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+    }
+
+    nonisolated private static func runMiner(
+        stats: StatisticsStore,
+        coordinator: MiningCoordinator,
+        batchSize: Int
+    ) {
+        do {
+            let solver = try MetalVerusSolver(batchSize: batchSize)
+            stats.update { $0.device = solver.device.name }
+            var accumulator = SearchStatisticsAccumulator()
+            var nonceSequence = NonceSequence(start: 0, maximum: .max)
+            var noncePrefix: [UInt8]?
+
+            while !coordinator.isStopped {
+                guard let job = coordinator.nextWork() else { continue }
+                if noncePrefix != job.extraNoncePrefix {
+                    let start = UInt64.random(in: 0...max(1, job.maximumNonce / 2))
+                    nonceSequence = NonceSequence(start: start, maximum: job.maximumNonce)
+                    noncePrefix = job.extraNoncePrefix
+                }
+
+                let firstNonce = try nonceSequence.take(solver.batchSize)
+                let batch = try solver.search(job: job, firstNonce: firstNonce)
+                accumulator.append(batch)?.record(in: stats)
+                for candidate in batch.candidates {
+                    try coordinator.submit(candidate, for: job)
+                }
+            }
+            accumulator.flush()?.record(in: stats)
+            coordinator.finish()
+        } catch {
+            stats.update {
+                $0.lastError = error.localizedDescription
+                $0.state = .failed
+            }
+            coordinator.finish(failed: true)
+        }
+    }
+}
+
+struct ContentView: View {
+    @ObservedObject var miner: IOSMinerController
+    @State private var pool = "stratum+tcp://eu.luckpool.net:3956"
+    @State private var wallet = ""
+    @State private var password = "x"
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Mining pool") {
+                    TextField("stratum+tcp://host:port", text: $pool)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    TextField("Verus transparent wallet address", text: $wallet)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("Pool password", text: $password)
+                }
+
+                Section("Miner status") {
+                    Text(miner.status)
+                    LabeledContent("GPU", value: miner.snapshot.device.isEmpty ? "Not initialized" : miner.snapshot.device)
+                    LabeledContent("Hash rate", value: String(format: "%.3f MH/s", miner.snapshot.hashrate / 1_000_000))
+                    LabeledContent("Accepted shares", value: String(miner.snapshot.accepted))
+                    LabeledContent("Rejected shares", value: String(miner.snapshot.rejected))
+                    LabeledContent("Submitted shares", value: String(miner.snapshot.submitted))
+                    LabeledContent("Thermal state", value: String(miner.snapshot.thermalState))
+                }
+
+                Section {
+                    if miner.isRunning {
+                        Button("Stop mining", role: .destructive) { miner.stop() }
+                    } else {
+                        Button("Start mining") {
+                            miner.start(pool: pool, wallet: wallet, password: password)
+                        }
+                    }
+                }
+
+                Section {
+                    Text("GPU performs nonce search; CPU verifies candidate shares before submission. CPU-side parallel nonce mining is not implemented in this build.")
+                    Text("Mining runs only while this app stays in the foreground. iOS may suspend GPU work after the app is backgrounded.")
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+            .navigationTitle("VerusMetal")
+        }
+    }
+}
