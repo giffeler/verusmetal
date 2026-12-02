@@ -7,7 +7,7 @@ options:
   bundleIdPrefix: dev.verusmetal
   deploymentTarget:
     macOS: "27.0"
-    iOS: "27.0"
+    iOS: "17.0"
   createIntermediateGroups: true
 settings:
   base:
@@ -18,7 +18,7 @@ settings:
     CODE_SIGNING_ALLOWED: NO
     CLANG_CXX_LANGUAGE_STANDARD: c++20
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
-    MTL_LANGUAGE_REVISION: Metal40
+    MTL_LANGUAGE_REVISION: Metal30
   configs:
     Debug:
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
@@ -77,7 +77,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/Sources/VerusMetalCore/Bridge.h
         CLANG_CXX_LANGUAGE_STANDARD: c++20
-        MTL_LANGUAGE_REVISION: Metal40
+        MTL_LANGUAGE_REVISION: Metal30
         OTHER_CPLUSPLUSFLAGS: "$(inherited) -std=c++20"
   VerusMetalIOS:
     type: application
@@ -97,7 +97,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "6.0"
         SWIFT_STRICT_CONCURRENCY: complete
-        IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         OTHER_LDFLAGS: "$(inherited) -lc++ -Wl,-sectcreate,__TEXT,__metallib,$(TARGET_BUILD_DIR)/default.metallib"
   VerusMetalTests:
     type: bundle.unit-test
