@@ -391,8 +391,21 @@ struct TelemetryTests {
         coordinator.handle(.target(old.target)); coordinator.handle(.job(old))
         let share = ShareMetadata(id:10,job:old)
         coordinator.handle(.shareSubmitted(share))
+        coordinator.handle(.shareSubmitted(share)) // duplicate notification must be ignored
         coordinator.handle(.target(newer.target)); coordinator.handle(.job(newer))
         coordinator.handle(.shareResult(share:share,accepted:false,message:"pool rejected share (code 23)",responseMilliseconds:123.5))
+        coordinator.handle(.shareResult(share:share,accepted:false,message:"duplicate response",responseMilliseconds:124))
+
+        let abandoned = ShareMetadata(id:11,job:old)
+        coordinator.handle(.shareSubmitted(abandoned))
+        coordinator.handle(.shareSubmitted(abandoned))
+        coordinator.handle(.shareAbandoned(abandoned))
+        coordinator.handle(.shareAbandoned(abandoned))
+
+        let accepted = ShareMetadata(id:12,job:newer)
+        coordinator.handle(.shareSubmitted(accepted))
+        coordinator.handle(.shareResult(share:accepted,accepted:true,message:nil,responseMilliseconds:80))
+        coordinator.handle(.shareResult(share:accepted,accepted:true,message:nil,responseMilliseconds:81))
         coordinator.finish()
         #expect(writer.failure == nil)
         let raw = try String(contentsOf:file,encoding:.utf8)
@@ -410,7 +423,10 @@ struct TelemetryTests {
         #expect(fields["generation"] == "1")
         #expect(fields["target_hex"] == old.target.bigEndianBytes.hex)
         #expect(fields["response_ms"] == "123.5")
-        #expect(stats.snapshot().submitted == 1)
+        #expect(stats.snapshot().submitted == 3)
+        #expect(stats.snapshot().pendingShares == 0)
         #expect(stats.snapshot().rejected == 1)
+        #expect(stats.snapshot().accepted == 1)
+        #expect(stats.snapshot().abandonedShares == 1)
     }
 }
