@@ -319,6 +319,7 @@ final class IOSMinerController: ObservableObject {
             let solver = try MetalVerusSolver(batchSize: batchSize)
             stats.update { $0.device = solver.device.name }
             var accumulator = SearchStatisticsAccumulator()
+            defer { accumulator.flush()?.record(in: stats) }
             var sequence = NonceSequence(start: UInt64(workerIndex), maximum: .max, stride: stride)
             var generation: UInt64?
 
@@ -351,7 +352,6 @@ final class IOSMinerController: ObservableObject {
                     try coordinator.submit(candidate, for: job)
                 }
             }
-            accumulator.flush()?.record(in: stats)
         } catch {
             workerFailure = error.localizedDescription
             stats.update { $0.lastError = error.localizedDescription }
