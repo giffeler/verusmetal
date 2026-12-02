@@ -840,6 +840,11 @@ private struct SettingsScreen: View {
                 LabeledContent("Metal search workers", value: "1")
                 LabeledContent("Maximum threads per threadgroup",
                                value: hardware.gpuMaximumThreadsPerThreadgroup > 0 ? "\(hardware.gpuMaximumThreadsPerThreadgroup)" : "Unavailable")
+                LabeledContent("GPU scratch upper bound",
+                               value: ByteCountFormatter.string(
+                                fromByteCount: Int64(gpuBatchSize) * 8_896,
+                                countStyle: .memory
+                               ))
                 LabeledContent("Recommended GPU working set",
                                value: hardware.recommendedGPUWorkingSetBytes > 0
                                 ? ByteCountFormatter.string(fromByteCount: Int64(clamping: hardware.recommendedGPUWorkingSetBytes), countStyle: .memory)
