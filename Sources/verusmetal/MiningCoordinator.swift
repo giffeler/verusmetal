@@ -133,7 +133,7 @@ final class MiningCoordinator: @unchecked Sendable {
             fields["response_ms"] = String(responseMilliseconds)
             if let message { fields["reason"] = message }
             emit(accepted ? "share_accepted" : "share_rejected", fields)
-            if !accepted { onMessage("Share rejected (\\(share.id))") }
+            if !accepted { onMessage("Share rejected (\(share.id))") }
             condition.broadcast()
             return
         default:
@@ -168,11 +168,11 @@ final class MiningCoordinator: @unchecked Sendable {
         case .disconnected(let reason):
             job = nil; latestTarget = nil; authorized = false; reconnectGeneration &+= 1
             stats.update { $0.state = .disconnected; $0.lastError = reason }
-            onMessage("Disconnected: \\(reason)")
+            onMessage("Disconnected: \(reason)")
             emit("disconnected", ["reason":reason]); condition.broadcast()
             let token = reconnectGeneration
             let delay = min(30, reconnectDelay*pow(2,Double(min(reconnectAttempt,5))))
-            onStartupStatus("Reconnecting in \\(Int(ceil(delay)))s...")
+            onStartupStatus("Reconnecting in \(Int(ceil(delay)))s...")
             reconnectAttempt += 1
             reconnectWorkItem?.cancel()
             let item = DispatchWorkItem { [weak self] in
