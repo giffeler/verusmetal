@@ -833,6 +833,7 @@ private struct OverviewScreen: View {
                           systemImage: "checkmark.seal")
                         .frame(maxWidth: .infinity, minHeight: 50)
                 }
+                .accessibilityIdentifier("deviceSelfTestButton")
                 .buttonStyle(.bordered)
                 .disabled(miner.isRunning || miner.isStopping || miner.isTesting)
             }
