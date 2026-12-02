@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import Synchronization
 import VerusMetalCore
 
 @Test func miningCoordinatorFinalizationIsIdempotent() throws {
@@ -33,23 +34,18 @@ import VerusMetalCore
     let firstJob = try makeJob(generation: 1)
     coordinator.handle(.job(firstJob))
 
-    let lock = NSLock()
-    var firstGenerations: [UInt64] = []
+    let firstGenerations = Mutex<[UInt64]>([])
     let firstGroup = DispatchGroup()
     for workerID in 0..<2 {
         firstGroup.enter()
         DispatchQueue.global().async {
             let generation = coordinator.nextWork(workerID: workerID, participantCount: 2)?.generation
-            lock.lock()
-            if let generation { firstGenerations.append(generation) }
-            lock.unlock()
+            firstGenerations.withLock { if let generation { $0.append(generation) } }
             firstGroup.leave()
         }
     }
     #expect(firstGroup.wait(timeout: .now() + 2) == .success)
-    lock.lock()
-    let firstResult = firstGenerations
-    lock.unlock()
+    let firstResult = firstGenerations.withLock { $0 }
     #expect(firstResult.count == 2)
     #expect(firstResult.allSatisfy { $0 == 1 })
 
@@ -83,7 +79,7 @@ import VerusMetalCore
     group.enter()
     DispatchQueue.global().async {
         let work = coordinator.nextWork(workerID: 0, participantCount: 2)
-        result.withLock { $0 = (work == nil) }
+        result.withLock { $0 = (work.map { _ in false } ?? true) }
         group.leave()
     }
     Thread.sleep(forTimeInterval: 0.05)
