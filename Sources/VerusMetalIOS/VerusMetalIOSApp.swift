@@ -660,7 +660,7 @@ private struct OverviewScreen: View {
                     Label("Device", systemImage: "iphone").font(.headline)
                     LabeledContent("CPU workers", value: "\(cpuWorkers)")
                     LabeledContent("Logical processors",
-                                   value: "\(ProcessInfo.processInfo.activeProcessorCount)")
+                                   value: "\(ProcessInfo.processInfo.processorCount)")
                     LabeledContent("Thermal state", value: thermalText)
                     LabeledContent("Current job", value: miner.snapshot.jobID ?? "Waiting")
                     LabeledContent("Job generation", value: miner.snapshot.jobGeneration.map { String($0) } ?? "—")
@@ -826,7 +826,7 @@ private struct SettingsScreen: View {
                     }
                 }
                 .disabled(isMining || maximumWorkers == 0)
-                LabeledContent("Device CPU cores / logical processors",
+                LabeledContent("Logical processors reported by iOS",
                                value: "\(hardware.logicalCPUCount)")
                 LabeledContent("Maximum CPU worker threads",
                                value: "\(hardware.maximumCPUWorkerThreads)")
