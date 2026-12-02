@@ -264,7 +264,6 @@ final class MiningCoordinator: @unchecked Sendable {
         let shouldFinalize = finishStopCompleted && activeWorkers == 0 && !finalizationStarted
         if shouldFinalize { finalizationStarted = true }
         let finalFailure = finishFailed || unexpectedExit
-        condition.broadcast()
         condition.unlock()
 
         if unexpectedExit { finish(failed: true) }
