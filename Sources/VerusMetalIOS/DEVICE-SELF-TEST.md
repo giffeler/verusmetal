@@ -1,10 +1,12 @@
 # On-device GPU self-test
 
-Before entering pool credentials, tap **Run GPU self-test** in the app. It runs
-one deterministic VerusHash input through both the CPU reference and the
-Metal kernel, then compares the resulting 32-byte digest.
+Before entering pool credentials, tap **Run GPU self-test** in the app. It
+compares deterministic CPU digests against Metal dispatches for the cached and
+full-input kernels, including a strided nonce search.
 
 A passing result confirms that the app found its embedded Metal library, created
-a Metal compute pipeline, dispatched a kernel and matched the CPU known-answer
-result on that device. It does not validate a pool connection, mining throughput,
-thermal endurance or accepted shares.
+both compute pipelines, dispatched the tested kernels and matched the CPU
+reference digests on that device. It does not validate a pool connection, real
+mining-job layout, sustained throughput, thermal endurance or accepted shares.
+The CPU/GPU parity partition used during mining still requires separate pool-job
+and nonce-boundary validation.
