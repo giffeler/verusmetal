@@ -838,7 +838,7 @@ private struct SettingsScreen: View {
             Section("GPU performance") {
                 LabeledContent("Metal GPU", value: hardware.gpuName)
                 LabeledContent("Metal search workers", value: "1")
-                LabeledContent("Maximum threads per threadgroup",
+                LabeledContent("Maximum 1D threadgroup width",
                                value: hardware.gpuMaximumThreadsPerThreadgroup > 0 ? "\(hardware.gpuMaximumThreadsPerThreadgroup)" : "Unavailable")
                 LabeledContent("GPU scratch upper bound",
                                value: ByteCountFormatter.string(
