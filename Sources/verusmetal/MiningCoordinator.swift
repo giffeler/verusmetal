@@ -83,6 +83,16 @@ final class MiningCoordinator: @unchecked Sendable {
         client?.connect()
     }
     func handle(_ event: StratumEvent) {
+        // A synchronous client shutdown can settle pending shares after stop
+        // has closed the session; these are abandoned, never rejected.
+        if case .shareAbandoned(let share) = event {
+            stats.update {
+                $0.pendingShares = $0.pendingShares > 0 ? $0.pendingShares - 1 : 0
+                $0.abandonedShares += 1
+            }
+            emit("share_abandoned", share.telemetryFields)
+            return
+        }
         condition.lock(); defer { condition.unlock() }
         guard !stopped else { return }
         switch event {
