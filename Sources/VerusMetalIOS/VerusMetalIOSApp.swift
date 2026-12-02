@@ -314,6 +314,7 @@ final class IOSMinerController: ObservableObject {
         batchSize: Int, workerIndex: Int, stride: UInt64,
         runtime: MiningRuntimePolicy
     ) {
+        defer { coordinator.workerDidExit(workerID: workerIndex, participantCount: Int(stride)) }
         do {
             let solver = try MetalVerusSolver(batchSize: batchSize)
             stats.update { $0.device = solver.device.name }
@@ -352,8 +353,7 @@ final class IOSMinerController: ObservableObject {
             }
             accumulator.flush()?.record(in: stats)
         } catch {
-            stats.update { $0.lastError = error.localizedDescription; $0.state = .failed }
-            coordinator.finish(failed: true)
+            stats.update { $0.lastError = error.localizedDescription }
         }
     }
 
@@ -362,6 +362,7 @@ final class IOSMinerController: ObservableObject {
         workerIndex: Int, stride: UInt64,
         runtime: MiningRuntimePolicy
     ) {
+        defer { coordinator.workerDidExit(workerID: workerIndex, participantCount: Int(stride)) }
         do {
             let firstNonce = UInt64(workerIndex)
             var sequence = NonceSequence(start: firstNonce, maximum: .max, stride: stride)
@@ -469,8 +470,7 @@ final class IOSMinerController: ObservableObject {
                 }
             }
         } catch {
-            stats.update { $0.lastError = error.localizedDescription; $0.state = .failed }
-            coordinator.finish(failed: true)
+            stats.update { $0.lastError = error.localizedDescription }
         }
     }
 }
