@@ -25,6 +25,7 @@ permissions:
 jobs:
   compile-native-components:
     runs-on: xcode-27
+    timeout-minutes: 45
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -96,6 +97,7 @@ jobs:
             build
 
       - name: Run iOS interface smoke tests on an available iPhone simulator
+        timeout-minutes: 15
         run: |
           SIMULATOR_ID="$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
