@@ -13,6 +13,9 @@ on:
       - "src/v22/**"
       - "project.yml"
       - "tests/**"
+      - "scripts/validate-ios-resign-ipa.sh"
+      - "Docs/IOS-SIDELOADING.md"
+      - "README.md"
       - ".github/workflows/ios-a14-compatibility.yml"
 
 concurrency:
@@ -124,7 +127,7 @@ jobs:
 
       - name: Package unsigned IPA
         run: |
-          APP_PATH="build/ios-derived/Build/Products/Debug-iphoneos/VerusMetal.app"
+          APP_PATH="build/ios-derived/Build/Products/Release-iphoneos/VerusMetal.app"
           test -d "$APP_PATH"
           mkdir -p build/ipa/Payload
           cp -R "$APP_PATH" build/ipa/Payload/VerusMetal.app
@@ -132,6 +135,9 @@ jobs:
           /usr/bin/zip -qry ../VerusMetal-unsigned.ipa Payload
           cd ../..
           test -s build/VerusMetal-unsigned.ipa
+
+      - name: Validate re-signing-compatible unsigned IPA
+        run: bash scripts/validate-ios-resign-ipa.sh build/VerusMetal-unsigned.ipa
 
       - name: Preserve probe outputs and unsigned IPA
         uses: actions/upload-artifact@v4
