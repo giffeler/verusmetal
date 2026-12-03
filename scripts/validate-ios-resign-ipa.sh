@@ -24,6 +24,13 @@ if parts < (17, 0):
 PY
 ARCHS="$(/usr/bin/lipo -archs "$EXECUTABLE_PATH")"
 case " $ARCHS " in *" arm64 "*) ;; *) echo "::error::App executable is not arm64: $ARCHS"; exit 1 ;; esac
+DEVICE_FAMILY="$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily:0' "$INFO_PLIST")"
+SUPPORTED_PLATFORM="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$INFO_PLIST")"
+[[ "$DEVICE_FAMILY" == "1" ]] || { echo "::error::IPA is not configured for iPhone: UIDeviceFamily=$DEVICE_FAMILY"; exit 1; }
+[[ "$SUPPORTED_PLATFORM" == "iPhoneOS" ]] || { echo "::error::Unexpected platform: $SUPPORTED_PLATFORM"; exit 1; }
+/usr/bin/otool -l "$EXECUTABLE_PATH" | /usr/bin/grep -q 'sectname __metallib' || {
+  echo "::error::Embedded Metal library section is missing from the app executable."; exit 1;
+}
 if /usr/bin/find "$APP_PATH" \( -name embedded.mobileprovision -o -name _CodeSignature -o -name CodeResources \) -print -quit | /usr/bin/grep -q .; then
   echo "::error::IPA unexpectedly contains an embedded provisioning profile or stale code signature."; exit 1
 fi
@@ -37,4 +44,5 @@ echo "Re-signing IPA structure validated."
 echo "Bundle ID: $BUNDLE_ID"
 echo "Minimum iOS: $MINIMUM_OS"
 echo "Architectures: $ARCHS"
+echo "iPhoneOS target and embedded Metal library validated."
 echo "No embedded provisioning profile or stale signature."
