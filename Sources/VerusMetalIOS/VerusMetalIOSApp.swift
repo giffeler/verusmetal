@@ -715,13 +715,31 @@ private struct MinerRootView: View {
         .tint(.indigo)
         .preferredColorScheme(preferredColorScheme)
         .onAppear {
+            let defaults = UserDefaults.standard
+            let hasSavedProfile = defaults.object(forKey: "verusmetal.performanceProfile") != nil
+            let hasSavedCPUWorkers = defaults.object(forKey: "verusmetal.cpuWorkers") != nil
+            let hasSavedGPUBatch = defaults.object(forKey: "verusmetal.gpuBatchSize") != nil
+
             if !["system", "light", "dark"].contains(appearanceRaw) {
                 appearanceRaw = "system"
+            }
+            if !hasSavedProfile {
+                if hasSavedCPUWorkers || hasSavedGPUBatch {
+                    // Preserve pre-profile user tuning instead of silently replacing it.
+                    performanceProfileRaw = PerformanceProfile.custom.rawValue
+                } else {
+                    // Make the first-run values match the displayed Balanced profile.
+                    performanceProfileRaw = PerformanceProfile.balanced.rawValue
+                    cpuWorkers = maximumWorkers == 0 ? 0 : max(1, maximumWorkers / 2)
+                    gpuBatchSize = 512
+                }
             }
             cpuWorkers = min(max(0, cpuWorkers), maximumWorkers)
             if ![128, 256, 512, 1024].contains(gpuBatchSize) { gpuBatchSize = 256 }
             if PerformanceProfile(rawValue: performanceProfileRaw) == nil {
                 performanceProfileRaw = PerformanceProfile.balanced.rawValue
+                cpuWorkers = maximumWorkers == 0 ? 0 : max(1, maximumWorkers / 2)
+                gpuBatchSize = 512
             }
         }
         .onChange(of: performanceProfileRaw) { _, rawValue in
