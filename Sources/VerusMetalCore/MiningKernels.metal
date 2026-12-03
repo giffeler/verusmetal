@@ -2,6 +2,7 @@
 
 struct SearchParameters {
     ulong firstNonce;
+    ulong nonceStep;
     uint count;
     uint stride;
     uint inputSize;
@@ -18,7 +19,7 @@ kernel void verus_search(device uchar *inputs [[buffer(0)]],
                          uint tid [[thread_position_in_grid]]) {
     if (tid >= p.count) return;
     device uchar *input = inputs + tid*p.stride;
-    ulong nonce = p.firstNonce + tid;
+    ulong nonce = p.firstNonce + ulong(tid) * p.nonceStep;
     for (uint i = 0; i < p.nonceBytes; ++i)
         input[p.nonceOffset+i] = uchar(nonce >> (8*i));
     hash(input, p.inputSize, Workspace{scratch+tid,p.count}, outputs+2*tid);
@@ -47,7 +48,7 @@ kernel void verus_search_cached(device const uint4 *prepared [[buffer(0)]],
     // Each lane resets only its own mask, including on consecutive dispatches.
     // No barrier is needed and inactive lanes in partial groups may return above.
     work.reset();
-    finishNonce(work, p.inputSize, p.nonceOffset, p.nonceBytes, p.firstNonce+tid, outputs+2*tid);
+    finishNonce(work, p.inputSize, p.nonceOffset, p.nonceBytes, p.firstNonce+ulong(tid)*p.nonceStep, outputs+2*tid);
     uint4 lo = outputs[2*tid], hi = outputs[2*tid+1];
     bool accepted = true;
     for (int i = 7; i >= 0; --i) {

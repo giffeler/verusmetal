@@ -1,5 +1,12 @@
 import Foundation
 import CryptoKit
+import CoreFoundation
+
+private func explicitJSONBoolean(_ raw: Any?) -> Bool? {
+    guard let number = raw as? NSNumber,
+          CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+    return number.boolValue
+}
 
 public enum VerusError: Error, LocalizedError {
     case invalid(String)
@@ -24,7 +31,7 @@ public struct VerusStratumJob: Sendable {
 
     public static func decode(_ params: [Any], generation: UInt64, prefix: [UInt8], target: UInt256) throws -> Self {
         guard params.count == 9, let id = params[0] as? String, !id.isEmpty, id.utf8.count <= 256,
-              let clean = params[7] as? Bool, !prefix.isEmpty, prefix.count <= 14, target != .zero
+              let clean = explicitJSONBoolean(params[7]), !prefix.isEmpty, prefix.count <= 14, target != .zero
         else { throw VerusError.invalid("Unsupported Verus notify layout") }
         let sizes = [4, 32, 32, 32, 4, 4]
         var header: [UInt8] = []

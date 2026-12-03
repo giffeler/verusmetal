@@ -24,7 +24,15 @@ public struct GPUDeviceInfo: Codable, Sendable {
     public let unifiedMemory: Bool
     public let recommendedWorkingSetBytes: UInt64
 }
-public struct Candidate: Sendable { public let nonce: UInt64; public let digest: [UInt8] }
+public struct Candidate: Sendable {
+    public let nonce: UInt64
+    public let digest: [UInt8]
+
+    public init(nonce: UInt64, digest: [UInt8]) {
+        self.nonce = nonce
+        self.digest = digest
+    }
+}
 public struct SearchBatch: Sendable {
     public let nonceCount: Int
     public let gpuSeconds: Double
@@ -34,6 +42,7 @@ public struct SearchBatch: Sendable {
 }
 private struct SearchParameters {
     var firstNonce: UInt64
+    var nonceStep: UInt64
     var count: UInt32
     var stride: UInt32
     var inputSize: UInt32
@@ -62,8 +71,15 @@ public final class MetalVerusSolver {
     private var preparedNonceBytes = -1
 
     public static func devices() -> [GPUDeviceInfo] {
-        MTLCopyAllDevices().map { GPUDeviceInfo(name: $0.name, unifiedMemory: $0.hasUnifiedMemory,
-                                               recommendedWorkingSetBytes: $0.recommendedMaxWorkingSetSize) }
+        #if os(macOS)
+        let availableDevices = MTLCopyAllDevices()
+        #else
+        let availableDevices = [MTLCreateSystemDefaultDevice()].compactMap { $0 }
+        #endif
+        return availableDevices.map {
+            GPUDeviceInfo(name: $0.name, unifiedMemory: $0.hasUnifiedMemory,
+                          recommendedWorkingSetBytes: $0.recommendedMaxWorkingSetSize)
+        }
     }
     public init(batchSize: Int = 32768, validation: Bool = false) throws {
         guard (1...32768).contains(batchSize), let device = MTLCreateSystemDefaultDevice(),
@@ -75,7 +91,11 @@ public final class MetalVerusSolver {
         let descriptor = MTLComputePipelineDescriptor()
         descriptor.computeFunction = library.makeFunction(name: "verus_search")
         descriptor.maxTotalThreadsPerThreadgroup = 128
-        descriptor.shaderValidation = validation ? .enabled : .disabled
+        // MTLComputePipelineDescriptor.shaderValidation is iOS 18+.
+        // Keep the device self-test usable on the iOS 17 deployment target.
+        if #available(iOS 18.0, macOS 15.0, *) {
+            descriptor.shaderValidation = validation ? .enabled : .disabled
+        }
         pipeline = try device.makeComputePipelineState(descriptor: descriptor, options: [], reflection: nil)
         descriptor.computeFunction = library.makeFunction(name: "verus_search_cached")
         cachedPipeline = try device.makeComputePipelineState(descriptor: descriptor, options: [], reflection: nil)
@@ -88,20 +108,25 @@ public final class MetalVerusSolver {
         matches = try buffer(batchSize*4); target = try buffer(32)
     }
 
-    public func search(job: VerusStratumJob, firstNonce: UInt64, count: Int? = nil) throws -> SearchBatch {
+    public func search(job: VerusStratumJob, firstNonce: UInt64, count: Int? = nil,
+                       nonceStep: UInt64 = 1) throws -> SearchBatch {
         try search(input: job.hashInput, nonceOffset: job.nonceOffset, nonceBytes: job.nonceBytes,
-                   target: job.target, generation: job.generation, firstNonce: firstNonce, count: count)
+                   target: job.target, generation: job.generation, firstNonce: firstNonce,
+                   count: count, nonceStep: nonceStep)
     }
 
     public func search(input bytes: [UInt8], nonceOffset: Int, nonceBytes: Int, target threshold: UInt256,
-                       generation: UInt64 = 0, firstNonce: UInt64 = 0, count requested: Int? = nil) throws -> SearchBatch {
+                       generation: UInt64 = 0, firstNonce: UInt64 = 0, count requested: Int? = nil,
+                       nonceStep: UInt64 = 1) throws -> SearchBatch {
         let count = requested ?? batchSize
         guard (1...batchSize).contains(count), bytes.count <= 4096, (0...8).contains(nonceBytes),
               nonceOffset >= 0, nonceOffset <= bytes.count, nonceBytes <= bytes.count-nonceOffset,
-              firstNonce <= UInt64.max-UInt64(count-1)
+              nonceStep > 0,
+              UInt64(count-1) <= (UInt64.max-firstNonce)/nonceStep
         else { throw VerusError.invalid("Invalid search range") }
+        let lastNonce = firstNonce + UInt64(count-1)*nonceStep
         if nonceBytes > 0 && nonceBytes < 8 {
-            guard firstNonce+UInt64(count-1) < UInt64(1) << (8*nonceBytes)
+            guard lastNonce < UInt64(1) << (8*nonceBytes)
             else { throw VerusError.invalid("Nonce range exceeds solution space") }
         }
         if preparedGeneration != generation || preparedInput != bytes || preparedNonceOffset != nonceOffset || preparedNonceBytes != nonceBytes {
@@ -144,8 +169,10 @@ public final class MetalVerusSolver {
         }
         let targetBytes = Array(threshold.bigEndianBytes.reversed())
         targetBytes.withUnsafeBytes { _ = memcpy(target.contents(), $0.baseAddress!, 32) }
-        var parameters = SearchParameters(firstNonce: firstNonce, count: UInt32(count), stride: UInt32(inputStride),
-                                          inputSize: UInt32(bytes.count), nonceOffset: UInt32(nonceOffset), nonceBytes: UInt32(nonceBytes))
+        var parameters = SearchParameters(firstNonce: firstNonce, nonceStep: nonceStep,
+                                          count: UInt32(count), stride: UInt32(inputStride),
+                                          inputSize: UInt32(bytes.count), nonceOffset: UInt32(nonceOffset),
+                                          nonceBytes: UInt32(nonceBytes))
         let start = ProcessInfo.processInfo.systemUptime
         guard let command = queue.makeCommandBuffer(), let encoder = command.makeComputeCommandEncoder()
         else { throw VerusError.invalid("Metal command allocation failed") }
@@ -160,7 +187,7 @@ public final class MetalVerusSolver {
         let flags = matches.contents().assumingMemoryBound(to: UInt32.self)
         for i in 0..<count where flags[i] != 0 {
             let bytes = output.contents().advanced(by:i*32).assumingMemoryBound(to: UInt8.self)
-            candidates.append(Candidate(nonce: firstNonce+UInt64(i), digest: Array(UnsafeBufferPointer(start: bytes, count: 32))))
+            candidates.append(Candidate(nonce: firstNonce+UInt64(i)*nonceStep, digest: Array(UnsafeBufferPointer(start: bytes, count: 32))))
         }
         return SearchBatch(nonceCount: count, gpuSeconds: command.gpuEndTime-command.gpuStartTime,
                            wallStartTime: start, wallEndTime: end, candidates: candidates)

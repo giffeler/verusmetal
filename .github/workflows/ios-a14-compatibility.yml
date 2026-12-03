@@ -1,0 +1,158 @@
+name: iOS 17+ device compatibility build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "ios/**"
+    paths:
+      - "Sources/VerusMetalCore/**"
+      - "Sources/VerusMetalIOS/**"
+      - "Sources/verusmetal/MiningCoordinator.swift"
+      - "Sources/verusmetal/SearchStatistics.swift"
+      - "src/v22/**"
+      - "project.yml"
+      - "tests/**"
+      - "scripts/validate-ios-resign-ipa.sh"
+      - "Docs/IOS-SIDELOADING.md"
+      - "README.md"
+      - ".github/workflows/ios-a14-compatibility.yml"
+
+concurrency:
+  group: ios-a14-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  compile-native-components:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Report Apple toolchain
+        run: |
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Compile VerusHash CPU core for arm64 iOS 17+
+        run: |
+          mkdir -p build/ios-probe
+          xcrun --sdk iphoneos clang++ \
+            -target arm64-apple-ios17.0 \
+            -std=c++20 -march=armv8.2-a+crypto -O3 -Wall -Wextra -Werror \
+            -Isrc/v22 \
+            -c src/v22/cpu.cpp \
+            -o build/ios-probe/verus-cpu.o
+
+      - name: Compile Metal kernels for iOS
+        run: |
+          xcrun --sdk iphoneos metal \
+            -I src/v22 \
+            -c Sources/VerusMetalCore/MiningKernels.metal \
+            -o build/ios-probe/verus-kernels.air
+          xcrun --sdk iphoneos metallib \
+            build/ios-probe/verus-kernels.air \
+            -o build/ios-probe/verus-kernels.metallib
+
+      - name: Generate Xcode project and build iOS app
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+
+      - name: Run native hash and nonce-scheduling tests
+        run: |
+          xcodebuild \
+            -project VerusMetal.xcodeproj \
+            -scheme VerusMetal \
+            -configuration Profile \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/macos-derived \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+
+      - name: Build optimized iOS 17+ device app
+        run: |
+          xcodebuild \
+            -project VerusMetal.xcodeproj \
+            -scheme VerusMetalIOS \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ios-derived \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Build iOS Simulator app
+        run: |
+          xcodebuild \
+            -project VerusMetal.xcodeproj \
+            -scheme VerusMetalIOS \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/ios-simulator-derived \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Run iOS interface smoke tests on an available iPhone simulator
+        id: ui-smoke-tests
+        timeout-minutes: 15
+        continue-on-error: true
+        run: |
+          SIMULATOR_ID="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          devices = [d for group in data.get("devices", {}).values() for d in group
+                     if d.get("isAvailable") and d.get("name", "").startswith("iPhone")]
+          devices.sort(key=lambda d: (
+              "mini" not in d["name"].lower(),
+              "se" not in d["name"].lower(),
+              d["name"]
+          ))
+          print(devices[0]["udid"] if devices else "")
+          ')"
+          test -n "$SIMULATOR_ID"
+          echo "Running UI tests on simulator $SIMULATOR_ID"
+          xcodebuild \
+            -project VerusMetal.xcodeproj \
+            -scheme VerusMetalIOS \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath build/ios-ui-tests \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+
+      - name: Report simulator UI test result
+        if: always() && steps.ui-smoke-tests.outcome == 'failure'
+        run: echo "::warning::Simulator UI smoke tests failed or timed out; IPA packaging and archive validation will still run. Review the UI test log before treating the app as device-validated."
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="build/ios-derived/Build/Products/Release-iphoneos/VerusMetal.app"
+          test -d "$APP_PATH"
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/VerusMetal.app
+          cd build/ipa
+          /usr/bin/zip -qry ../VerusMetal-unsigned.ipa Payload
+          cd ../..
+          test -s build/VerusMetal-unsigned.ipa
+
+      - name: Validate re-signing-compatible unsigned IPA
+        run: bash scripts/validate-ios-resign-ipa.sh build/VerusMetal-unsigned.ipa
+
+      - name: Preserve probe outputs and unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-a14-build-and-unsigned-ipa
+          path: |
+            build/ios-probe/
+            build/ios-derived/Build/Products/Release-iphoneos/VerusMetal.app
+            build/ios-simulator-derived/Build/Products/Debug-iphonesimulator/VerusMetal.app
+            build/VerusMetal-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7

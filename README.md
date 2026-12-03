@@ -31,6 +31,12 @@ tests under Swift Testing and all 148 independent CPU/GPU reference vectors.
 [SHA-256 checksum](https://ios.gekko.de/apps/verusmetal/verusmetal-macos-arm64-2026-11-21-notarized.zip.sha256) ·
 [Release notes](Docs/releases/2026-11-21.md).
 
+## iOS app
+
+The iOS target is an experimental iPhone app with CPU workers and an Apple Metal GPU worker. CI builds an optimized, unsigned arm64 IPA intended for per-device re-signing with ESign, KSign, AltStore / AltServer, Sideloadly, or another compatible sideloading tool. The IPA is not tied to a developer certificate or provisioning profile. See [iOS sideloading and re-signing](Docs/IOS-SIDELOADING.md) for compatibility limits and validation details.
+
+A successful archive check is not proof of installation or mining on a physical iPhone. Device launch, CPU/Metal self-test, thermal behavior, and accepted pool shares still require real-device validation.
+
 ## Requirements and build
 
 - Apple Silicon Mac running macOS 27 or later.

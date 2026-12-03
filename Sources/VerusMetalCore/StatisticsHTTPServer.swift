@@ -1,6 +1,5 @@
 import Foundation
 import Network
-import Synchronization
 
 public enum HTTPServerError: Error, LocalizedError {
     case nonLoopback(String)
@@ -16,9 +15,10 @@ public enum HTTPServerError: Error, LocalizedError {
     }
 }
 
-public final class StatisticsHTTPServer: Sendable {
+public final class StatisticsHTTPServer: @unchecked Sendable {
     private let store: StatisticsStore
-    private let listener = Mutex<NWListener?>(nil)
+    private let listenerLock = NSLock()
+    private var listener: NWListener?
     private let queue = DispatchQueue(label: "dev.verusmetal.http")
     private let requestTimeout: TimeInterval
     private static let maximumHeaderBytes = 8192
@@ -33,10 +33,9 @@ public final class StatisticsHTTPServer: Sendable {
     }
 
     var listeningPort: UInt16? {
-        listener.withLock {
-            guard let port = $0?.port?.rawValue, port != 0 else { return nil }
-            return port
-        }
+        listenerLock.lock(); defer { listenerLock.unlock() }
+        guard let port = listener?.port?.rawValue, port != 0 else { return nil }
+        return port
     }
 
     public func start(bind: String) throws {
@@ -56,15 +55,23 @@ public final class StatisticsHTTPServer: Sendable {
                 fputs("verusmetal statistics listener: \(error)\n", stderr)
             }
         }
+        listenerLock.lock()
+        guard self.listener == nil else {
+            listenerLock.unlock()
+            listener.cancel()
+            throw HTTPServerError.listener("statistics server is already running")
+        }
+        self.listener = listener
+        listenerLock.unlock()
         listener.start(queue: queue)
-        self.listener.withLock { $0 = listener }
     }
 
     public func stop() {
-        listener.withLock { listener in
-            listener?.cancel()
-            listener = nil
-        }
+        listenerLock.lock()
+        let current = listener
+        listener = nil
+        listenerLock.unlock()
+        current?.cancel()
     }
 
     private func handle(_ connection: NWConnection) {

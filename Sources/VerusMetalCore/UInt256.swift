@@ -3,39 +3,39 @@ import Foundation
 /// Unsigned 256-bit integer represented as eight big-endian 32-bit limbs.
 public struct UInt256: Equatable, Comparable, Codable, Sendable {
     // Fixed storage avoids heap allocation and copy-on-write checks in arithmetic.
-    var words: InlineArray<8, UInt32>
+    var words: SIMD8<UInt32>
 
     /// Array compatibility at the serialization and public API boundary.
     public var limbs: [UInt32] {
         get { (0..<8).map { words[$0] } }
         set {
             precondition(newValue.count == 8)
-            words = .init { newValue[$0] }
+            words = SIMD8<UInt32>(
+                newValue[0], newValue[1], newValue[2], newValue[3],
+                newValue[4], newValue[5], newValue[6], newValue[7]
+            )
         }
     }
 
     public init(limbs: [UInt32]) {
         precondition(limbs.count == 8)
-        words = .init { limbs[$0] }
+        words = SIMD8<UInt32>(
+            limbs[0], limbs[1], limbs[2], limbs[3],
+            limbs[4], limbs[5], limbs[6], limbs[7]
+        )
     }
 
     public init(bigEndian bytes: [UInt8]) {
         precondition(bytes.count <= 32)
-        if bytes.count == 32 {
-            words = .init {
-                UInt32(bigEndian: bytes.span.bytes.load(fromByteOffset: $0 * 4, as: UInt32.self))
-            }
-        } else {
-            words = .init(repeating: 0)
-            let padding = 32 - bytes.count
-            for i in bytes.indices {
-                let offset = padding + i
-                words[offset / 4] |= UInt32(bytes[i]) << ((3 - offset % 4) * 8)
-            }
+        words = SIMD8<UInt32>(repeating: 0)
+        let padding = 32 - bytes.count
+        for i in bytes.indices {
+            let offset = padding + i
+            words[offset / 4] |= UInt32(bytes[i]) << ((3 - offset % 4) * 8)
         }
     }
 
-    private init(repeating word: UInt32) { words = .init(repeating: word) }
+    private init(repeating word: UInt32) { words = SIMD8<UInt32>(repeating: word) }
 
     public static let zero = UInt256(repeating: 0)
     public static let max = UInt256(repeating: .max)
