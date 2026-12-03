@@ -37,6 +37,7 @@ final class IOSMinerController: ObservableObject {
     private var runtimePolicy: MiningRuntimePolicy?
     private var refreshTimer: Timer?
     private var walletBalanceTimer: Timer?
+    private var walletBalanceTask: Task<Void, Never>?
     private var walletAddress: String?
     private var walletBalanceRequestID = UUID()
     private var configuredCPUWorkers = 0
@@ -134,6 +135,8 @@ final class IOSMinerController: ObservableObject {
     func stop() {
         guard isRunning else { return }
         coordinator?.finish()
+
+        cancelWalletBalanceUpdates()
         isRunning = false
         isStopping = true
         UIApplication.shared.isIdleTimerDisabled = false
@@ -144,6 +147,8 @@ final class IOSMinerController: ObservableObject {
     func stopForBackground() {
         guard isRunning else { return }
         coordinator?.finish()
+
+        cancelWalletBalanceUpdates()
         isRunning = false
         isStopping = true
         UIApplication.shared.isIdleTimerDisabled = false
@@ -154,6 +159,8 @@ final class IOSMinerController: ObservableObject {
     private func stopForMemoryPressure() {
         guard isRunning else { return }
         coordinator?.finish()
+
+        cancelWalletBalanceUpdates()
         isRunning = false
         isStopping = true
         UIApplication.shared.isIdleTimerDisabled = false
@@ -259,37 +266,52 @@ final class IOSMinerController: ObservableObject {
     }
 
     private func startWalletBalanceUpdates(address: String) {
+        cancelWalletBalanceUpdates()
         walletAddress = address
-        walletBalanceRequestID = UUID()
         walletBalance = nil
-        isWalletBalanceRefreshing = false
         walletBalanceStatus = "Checking on-chain balance…"
         refreshWalletBalance()
-        walletBalanceTimer?.invalidate()
         walletBalanceTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.refreshWalletBalance() }
         }
+    }
+
+    private func cancelWalletBalanceUpdates() {
+        walletBalanceRequestID = UUID()
+        walletBalanceTask?.cancel()
+        walletBalanceTask = nil
+        walletBalanceTimer?.invalidate()
+        walletBalanceTimer = nil
+        walletAddress = nil
+        isWalletBalanceRefreshing = false
     }
 
     private func refreshWalletBalance() {
         guard !isWalletBalanceRefreshing, let address = walletAddress else { return }
         let requestID = walletBalanceRequestID
         isWalletBalanceRefreshing = true
-        Task { [weak self] in
+        walletBalanceTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                if self.walletBalanceRequestID == requestID {
+                    self.isWalletBalanceRefreshing = false
+                    self.walletBalanceTask = nil
+                }
+            }
             do {
                 let result = try await VerusWalletBalanceClient().fetch(address: address)
-                guard self.walletBalanceRequestID == requestID else { return }
+                guard !Task.isCancelled, self.walletBalanceRequestID == requestID else { return }
                 self.walletBalance = result
                 let time = DateFormatter.localizedString(
                     from: result.fetchedAt, dateStyle: .none, timeStyle: .medium
                 )
                 self.walletBalanceStatus = "Last updated at \(time)"
+            } catch is CancellationError {
+                return
             } catch {
-                guard self.walletBalanceRequestID == requestID else { return }
+                guard !Task.isCancelled, self.walletBalanceRequestID == requestID else { return }
                 self.walletBalanceStatus = "Balance unavailable: \(error.localizedDescription)"
             }
-            self.isWalletBalanceRefreshing = false
         }
     }
 
@@ -305,6 +327,8 @@ final class IOSMinerController: ObservableObject {
             let thermal = ProcessInfo.processInfo.thermalState
             if thermal == .serious || thermal == .critical {
                 coordinator?.finish()
+
+                cancelWalletBalanceUpdates()
                 isRunning = false
                 isStopping = true
                 UIApplication.shared.isIdleTimerDisabled = false
@@ -371,8 +395,7 @@ final class IOSMinerController: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = false
         refreshTimer?.invalidate()
         refreshTimer = nil
-        walletBalanceTimer?.invalidate()
-        walletBalanceTimer = nil
+        cancelWalletBalanceUpdates()
     }
 
     nonisolated private static func runMetalWorker(
