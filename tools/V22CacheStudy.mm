@@ -10,7 +10,7 @@ extern "C" void vm_instruction_cases(void *, void *);
 extern "C" void vm_pressure_cases(void *, void *, void *);
 static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static void require(bool yes, const char *message) { if (!yes) throw std::runtime_error(message); }
-struct Parameters { uint64_t nonce; uint32_t count, stride, size, offset, bytes; };
+struct Parameters { uint64_t nonce; uint32_t count, stride, size, offset, bytes, v23; };
 struct Engine {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
@@ -35,7 +35,7 @@ struct Engine {
         bool cached = kernel == "cached" || kernel == "control" || kernel == "binned";
         NSString *function = cached ? (kernel == "control" ? @"verus_search_control" : kernel == "binned" ? @"verus_search_binned" : @"verus_search_cached") : @"verus_search";
         pipeline = makePipeline(function, validation);
-        p = {0x123456780000ull,count,1488,1487,1476,8};
+        p = {0x123456780000ull,count,1488,1487,1476,8,0};
         input = buffer(cached ? 8896 : count*1488);
         output = buffer(count*32+64); scratch = buffer(count*(cached ? 8192 : 8896)+64);
         matches = buffer(count*4+64); target = buffer(32);

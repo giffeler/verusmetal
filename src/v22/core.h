@@ -127,7 +127,7 @@ VM_INLINE void expandKey(Workspace work) {
 }
 
 template<typename Work>
-VM_INLINE U64 mix(Work work) {
+VM_INLINE U64 mix(Work work, bool v23 = false) {
     V acc = work.get(513);
     for (U32 step = 0; step != 32; ++step) {
         U64 selector = low(acc);
@@ -216,6 +216,14 @@ VM_INLINE U64 mix(Work work) {
             break;
         }
         }
+        if (v23) {
+            // Version 2.3 folds all four message lanes into every round.
+            // Read after both stores: coincident indices must cancel.
+            V roundTag{step + 1, 0, ~0u, ~0u};
+            V written = work.get(first) ^ work.get(second);
+            V delta = roundTag ^ cross(written ^ p ^ work.message(lane ^ 3));
+            acc ^= delta ^ cross(delta ^ p ^ q ^ work.message(lane ^ 2));
+        }
     }
     return reduce(acc);
 }
@@ -243,7 +251,7 @@ VM_INLINE void prepare(VM_DEVICE const unsigned char *input, U32 size, Workspace
 // Nonce offsets are absolute input offsets; canCacheNonce is checked by callers.
 template<typename Work>
 VM_INLINE void finishNonce(Work work, U32 size, U32 nonceOffset, U32 nonceBytes,
-                           U64 nonce, VM_DEVICE V *output) {
+                           U64 nonce, VM_DEVICE V *output, bool v23 = false) {
     for (U32 i = 0; i < nonceBytes; ++i) {
         U32 byteOffset = nonceOffset - (size/32)*32 + i;
         U32 index = keyVectors + 2 + byteOffset/16;
@@ -252,12 +260,12 @@ VM_INLINE void finishNonce(Work work, U32 size, U32 nonceOffset, U32 nonceBytes,
         v[word] = (v[word] & ~(255u << shift)) | (U32((nonce >> (8*i)) & 255) << shift);
         work.put(index, v);
     }
-    U64 intermediate = mix(work);
+    U64 intermediate = mix(work, v23);
     // Finalization must read the mutated workspace, including aliased stores.
     finish(work, size&31, intermediate, output);
 }
 
-VM_INLINE void hash(VM_DEVICE const unsigned char *input, U32 size, Workspace work, VM_DEVICE V *output) {
+VM_INLINE void hash(VM_DEVICE const unsigned char *input, U32 size, Workspace work, VM_DEVICE V *output, bool v23 = false) {
     prepare(input, size, work);
-    finishNonce(work, size, 0, 0, 0, output);
+    finishNonce(work, size, 0, 0, 0, output, v23);
 }

@@ -15,18 +15,20 @@ func makeJob(generation: UInt64 = 1, target: UInt256 = .max) throws -> VerusStra
 }
 
 final class HashTests {
-    @Test func testIndependentFixtures() throws {
+    @Test(arguments: [VerusHashVersion.v22, .v23])
+    func testIndependentFixtures(_ version: VerusHashVersion) throws {
         struct Vector: Decodable { let input: String; let digest: String }
         struct File: Decodable { let vectors: [Vector] }
-        let url = try #require(Bundle(for: Self.self).url(forResource: "v22-vectors", withExtension: "json"))
+        let resource = version == .v23 ? "v23-vectors" : "v22-vectors"
+        let url = try #require(Bundle(for: Self.self).url(forResource: resource, withExtension: "json"))
         let file = try JSONDecoder().decode(File.self,from:Data(contentsOf:url))
-        #expect(file.vectors.count == 148)
+        #expect(file.vectors.count == (version == .v23 ? 80 : 148))
         let solver = try MetalVerusSolver(batchSize:1,validation:true)
         for f in file.vectors {
             let bytes = try #require([UInt8](hex:f.input))
-            #expect(VerusHash.digest(bytes).hex == f.digest)
-            #expect(try PreparedVerusHash(input:bytes,nonceOffset:0,nonceBytes:0).digest().hex == f.digest)
-            let result = try solver.search(input:bytes,nonceOffset:0,nonceBytes:0,target:.max)
+            #expect(VerusHash.digest(bytes,version:version).hex == f.digest)
+            #expect(try PreparedVerusHash(input:bytes,nonceOffset:0,nonceBytes:0,version:version).digest().hex == f.digest)
+            let result = try solver.search(input:bytes,nonceOffset:0,nonceBytes:0,target:.max,version:version)
             #expect(result.candidates.first?.digest.hex == f.digest)
             #expect(solver.usesCachedHash)
         }
@@ -50,11 +52,11 @@ final class HashTests {
             random ^= random << 13; random ^= random >> 7; random ^= random << 17
             return random
         }
-        for version: UInt8 in [7,8] {
+        for version: UInt8 in [7,8,9] {
             for prefixLength in 1...14 {
                 let prefix = (0..<prefixLength).map { _ in UInt8(truncatingIfNeeded:next()) }
                 let job = try VerusStratumJob.decode(makeParams(version:version),generation:1,prefix:prefix,target:.max)
-                let cpu = try PreparedVerusHash(input:job.hashInput,nonceOffset:job.nonceOffset,nonceBytes:job.nonceBytes)
+                let cpu = try PreparedVerusHash(input:job.hashInput,nonceOffset:job.nonceOffset,nonceBytes:job.nonceBytes,version:job.hashVersion)
                 #expect(cpu.usesCachedHash)
                 let limit: UInt64 = job.nonceBytes == 8 ? .max : (UInt64(1) << (8*job.nonceBytes))-1
                 // Repeat each range to detect stale masks, and change strides for partial groups.
@@ -65,7 +67,7 @@ final class HashTests {
                         #expect(solver.usesCachedHash)
                         #expect(batch.candidates.count == count)
                         for candidate in batch.candidates {
-                            let expected = VerusHash.digest(try job.input(nonce:candidate.nonce))
+                            let expected = VerusHash.digest(try job.input(nonce:candidate.nonce),version:job.hashVersion)
                             #expect(candidate.digest == expected)
                             #expect(try cpu.digest(nonce:candidate.nonce) == expected)
                         }
@@ -75,19 +77,20 @@ final class HashTests {
         }
     }
 
-    @Test func testFullBlockOverlapFallbackAndModeTransitions() throws {
+    @Test(arguments: [VerusHashVersion.v22, .v23])
+    func testFullBlockOverlapFallbackAndModeTransitions(_ version: VerusHashVersion) throws {
         let solver = try MetalVerusSolver(batchSize:33,validation:true)
         let input = (0..<79).map { UInt8(truncatingIfNeeded:$0*37) }
         for offset in [63,64,31,68,0] {
-            let cpu = try PreparedVerusHash(input:input,nonceOffset:offset,nonceBytes:8)
+            let cpu = try PreparedVerusHash(input:input,nonceOffset:offset,nonceBytes:8,version:version)
             for first: UInt64 in [0,0x8192837465564321] {
-                let batch = try solver.search(input:input,nonceOffset:offset,nonceBytes:8,target:.max,firstNonce:first)
+                let batch = try solver.search(input:input,nonceOffset:offset,nonceBytes:8,target:.max,version:version,firstNonce:first)
                 #expect(solver.usesCachedHash == (offset >= 64))
                 #expect(cpu.usesCachedHash == (offset >= 64))
                 for candidate in batch.candidates {
                     var bytes = input
                     for i in 0..<8 { bytes[offset+i] = UInt8(truncatingIfNeeded:candidate.nonce >> (8*i)) }
-                    let expected = VerusHash.digest(bytes)
+                    let expected = VerusHash.digest(bytes,version:version)
                     #expect(candidate.digest == expected)
                     #expect(try cpu.digest(nonce:candidate.nonce) == expected)
                 }
@@ -170,9 +173,36 @@ struct ProtocolTests {
                                      target:.max,firstNonce:nonce,count:1)
         #expect(batch.candidates.first?.digest == VerusHash.digest(try job.input(nonce:nonce)))
         #expect(throws: (any Error).self) {
-            try VerusStratumJob.decode(makeParams(version:9),generation:1,prefix:[1],target:.max)
+            try VerusStratumJob.decode(makeParams(version:10),generation:1,prefix:[1],target:.max)
         }
     }
+    @Test func testVersion9JobAndHashSwitch() throws {
+        let job = try VerusStratumJob.decode(makeParams(version:9),generation:1,prefix:[1,2,3,4],target:.max)
+        #expect(job.solutionVersion == 9)
+        #expect(job.hashVersion == .v23)
+        let nonce: UInt64 = 0x0102030405060708
+        // Independent, normalized PBaaS input from the v2.3 fixture corpus.
+        let expected = "69a8ec4a2adfa8c6861218e58b38d31a6f2c4915081155da9091f087799af5b9"
+        let solver = try MetalVerusSolver(batchSize:1,validation:true)
+        let digest = try #require(solver.search(job:job,firstNonce:nonce).candidates.first?.digest)
+        #expect(digest.hex == expected)
+        let submission = try job.submission(user:"test",nonce:nonce)
+        let solution = try #require([UInt8](hex:submission[4]))
+        #expect(Array(solution[3..<1332]) == Array(job.solution[..<1329]))
+        #expect(Array(solution[1336..<1344]) == [8,7,6,5,4,3,2,1])
+        // Version selection must be independent of cached input and generation.
+        let old = try solver.search(input:job.hashInput,nonceOffset:job.nonceOffset,nonceBytes:job.nonceBytes,
+                                    target:.max,version:.v22,generation:job.generation,firstNonce:nonce)
+        #expect(old.candidates.first?.digest == VerusHash.digest(try job.input(nonce:nonce)))
+        #expect(old.candidates.first?.digest != digest)
+        #expect(try solver.search(job:job,firstNonce:nonce).candidates.first?.digest == digest)
+        #expect(throws: (any Error).self) {
+            var params = makeParams(version:9)
+            params[8] = "09"
+            _ = try VerusStratumJob.decode(params,generation:1,prefix:[1],target:.max)
+        }
+    }
+
     @Test func testCompactPBaaSDescriptorAndNonceBoundary() throws {
         var params = makeParams(version:8)
         var reserved = [UInt8](repeating:0,count:229)
@@ -264,12 +294,32 @@ struct LifecycleTests {
         Thread.sleep(forTimeInterval:0.1)
         #expect(client.calls.withLock {$0.connect} == 1)
         var sequence = NonceSequence(start:UInt64.max-2,maximum:.max)
-        #expect(try sequence.take(2) == UInt64.max-2)
-        #expect(try sequence.take(1) == UInt64.max)
-        #expect(throws: (any Error).self) { try sequence.take(1) }
-        var narrow = NonceSequence(start:254,maximum:255)
-        #expect(throws: (any Error).self) { try narrow.take(3) }
-        #expect(try narrow.take(2) == 254)
+        #expect(sequence.take(upTo:2)?.first == UInt64.max-2)
+        let remaining = sequence.take(upTo:32768)
+        let last = try #require(remaining)
+        #expect(last.first == UInt64.max && last.count == 1)
+        #expect(sequence.take(upTo:1) == nil)
+        var narrow = NonceSequence(start:0,maximum:255)
+        #expect(narrow.take(upTo:0) == nil)
+        #expect(narrow.take(upTo:32768)?.count == 256)
+        #expect(narrow.take(upTo:1) == nil)
+        var full = NonceSequence(start:0,maximum:.max)
+        #expect(full.take(upTo:32768)?.count == 32768)
+    }
+    @Test func testDelayedExhaustionCannotDiscardReplacementJob() throws {
+        let stats = StatisticsStore()
+        let coordinator = MiningCoordinator(stats:stats,writer:JSONLEventWriter(path:nil))
+        let old = try makeJob(), current = try makeJob(generation:2)
+        coordinator.handle(.authorized)
+        coordinator.handle(.job(old))
+        coordinator.handle(.job(current))
+        coordinator.exhausted(old)
+        #expect(coordinator.isCurrent(current))
+        coordinator.exhausted(current)
+        #expect(!coordinator.isCurrent(current))
+        #expect(stats.snapshot().state == .authorized)
+        #expect(stats.snapshot().jobID == nil)
+        coordinator.stop()
     }
     @Test func testArgumentsAndAPIExposure() throws {
         #expect(throws: (any Error).self) { try Arguments(["mine","--pool","a","--pool","b"]) }

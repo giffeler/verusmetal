@@ -1,16 +1,21 @@
 import Foundation
 import Metal
 
+public enum VerusHashVersion: String, Sendable, Codable {
+    case v22 = "2.2"
+    case v23 = "2.3"
+}
+
 public enum VerusHash {
-    public static func digest(_ bytes: [UInt8]) -> [UInt8] {
+    public static func digest(_ bytes: [UInt8], version: VerusHashVersion = .v22) -> [UInt8] {
         let scratch = UnsafeMutableRawPointer.allocate(byteCount: 8896, alignment: 16)
         let output = UnsafeMutableRawPointer.allocate(byteCount: 32, alignment: 16)
         defer { scratch.deallocate(); output.deallocate() }
         var length = UInt32(bytes.count)
         let storage = bytes.isEmpty ? [UInt8(0)] : bytes
         storage.withUnsafeBufferPointer { raw in
-            vm_cpu_hashes(raw.baseAddress!, &length, max(1,length), 1,
-                          output.assumingMemoryBound(to: UInt8.self), scratch)
+            vm_cpu_hashes_versioned(raw.baseAddress!, &length, max(1,length), 1,
+                          output.assumingMemoryBound(to: UInt8.self), scratch, version == .v23)
         }
         return Array(UnsafeBufferPointer(start: output.assumingMemoryBound(to: UInt8.self), count: 32))
     }
@@ -39,6 +44,7 @@ private struct SearchParameters {
     var inputSize: UInt32
     var nonceOffset: UInt32
     var nonceBytes: UInt32
+    var v23: UInt32
 }
 
 /// One synchronous command at a time; owned by the mining thread.
@@ -90,11 +96,11 @@ public final class MetalVerusSolver {
 
     public func search(job: VerusStratumJob, firstNonce: UInt64, count: Int? = nil) throws -> SearchBatch {
         try search(input: job.hashInput, nonceOffset: job.nonceOffset, nonceBytes: job.nonceBytes,
-                   target: job.target, generation: job.generation, firstNonce: firstNonce, count: count)
+                   target: job.target, version: job.hashVersion, generation: job.generation, firstNonce: firstNonce, count: count)
     }
 
     public func search(input bytes: [UInt8], nonceOffset: Int, nonceBytes: Int, target threshold: UInt256,
-                       generation: UInt64 = 0, firstNonce: UInt64 = 0, count requested: Int? = nil) throws -> SearchBatch {
+                       version: VerusHashVersion = .v22, generation: UInt64 = 0, firstNonce: UInt64 = 0, count requested: Int? = nil) throws -> SearchBatch {
         let count = requested ?? batchSize
         guard (1...batchSize).contains(count), bytes.count <= 4096, (0...8).contains(nonceBytes),
               nonceOffset >= 0, nonceOffset <= bytes.count, nonceBytes <= bytes.count-nonceOffset,
@@ -145,7 +151,8 @@ public final class MetalVerusSolver {
         let targetBytes = Array(threshold.bigEndianBytes.reversed())
         targetBytes.withUnsafeBytes { _ = memcpy(target.contents(), $0.baseAddress!, 32) }
         var parameters = SearchParameters(firstNonce: firstNonce, count: UInt32(count), stride: UInt32(inputStride),
-                                          inputSize: UInt32(bytes.count), nonceOffset: UInt32(nonceOffset), nonceBytes: UInt32(nonceBytes))
+                                          inputSize: UInt32(bytes.count), nonceOffset: UInt32(nonceOffset), nonceBytes: UInt32(nonceBytes),
+                                          v23: version == .v23 ? 1 : 0)
         let start = ProcessInfo.processInfo.systemUptime
         guard let command = queue.makeCommandBuffer(), let encoder = command.makeComputeCommandEncoder()
         else { throw VerusError.invalid("Metal command allocation failed") }

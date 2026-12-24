@@ -11,8 +11,9 @@ public final class PreparedVerusHash {
     private let scratch: UnsafeMutableRawPointer
     private let output: UnsafeMutableRawPointer
     private let size: Int
+    private let version: VerusHashVersion
 
-    public init(input: [UInt8], nonceOffset: Int, nonceBytes: Int) throws {
+    public init(input: [UInt8], nonceOffset: Int, nonceBytes: Int, version: VerusHashVersion = .v22) throws {
         guard input.count <= 4096, (0...8).contains(nonceBytes), nonceOffset >= 0,
               nonceOffset <= input.count, nonceBytes <= input.count-nonceOffset
         else { throw VerusError.invalid("Invalid prepared hash layout") }
@@ -21,6 +22,7 @@ public final class PreparedVerusHash {
         output = .allocate(byteCount: 32, alignment: 16)
         self.input = input.isEmpty ? [0] : input
         self.size = input.count
+        self.version = version
         self.nonceOffset = nonceOffset; self.nonceBytes = nonceBytes
         usesCachedHash = nonceBytes == 0 || nonceOffset >= (input.count/32)*32
         self.input.withUnsafeBufferPointer {
@@ -36,7 +38,7 @@ public final class PreparedVerusHash {
         let mode = input.withUnsafeBufferPointer {
             vm_cpu_finish_nonce($0.baseAddress!, UInt32(size), UInt32(nonceOffset),
                                 UInt32(nonceBytes), nonce, prepared, scratch,
-                                output.assumingMemoryBound(to: UInt8.self))
+                                output.assumingMemoryBound(to: UInt8.self), version == .v23)
         }
         guard mode >= 0 else { throw VerusError.invalid("Invalid prepared hash layout") }
         return Array(UnsafeBufferPointer(start: output.assumingMemoryBound(to: UInt8.self), count: 32))

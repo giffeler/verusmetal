@@ -8,6 +8,8 @@ public enum VerusError: Error, LocalizedError {
 
 public struct VerusStratumJob: Sendable {
     public let generation: UInt64
+    public let solutionVersion: UInt32
+    public var hashVersion: VerusHashVersion { solutionVersion == 9 ? .v23 : .v22 }
     public let id: String
     public let target: UInt256
     public let cleanJobs: Bool
@@ -39,8 +41,8 @@ public struct VerusStratumJob: Sendable {
         else { throw VerusError.invalid("Unsupported block version or solution size") }
         let versionBytes = Array((reserved + [0,0,0,0]).prefix(4))
         let version = UInt32(versionBytes[0]) | UInt32(versionBytes[1]) << 8 | UInt32(versionBytes[2]) << 16 | UInt32(versionBytes[3]) << 24
-        // Solution v8 hardens PBaaS proofs; the v2.2 hash and header layout are unchanged.
-        guard (4...8).contains(version) else { throw VerusError.invalid("Unsupported solution version \(version)") }
+        // Version 9 changes the hash while keeping the PBaaS header layout.
+        guard (4...9).contains(version) else { throw VerusError.invalid("Unsupported solution version \(version)") }
         // Preserve the pool's reserved solution; only the last 15 bytes are nonce space.
         var solution = reserved + [UInt8](repeating: 0, count: 1344-reserved.count)
         solution.replaceSubrange(1329..<1329+prefix.count, with: prefix)
@@ -59,7 +61,7 @@ public struct VerusStratumJob: Sendable {
                 input.replaceSubrange(range, with: repeatElement(UInt8(0), count: range.count))
             }
         }
-        return Self(generation: generation, id: id, target: target, cleanJobs: clean,
+        return Self(generation: generation, solutionVersion: version, id: id, target: target, cleanJobs: clean,
                     extraNoncePrefix: prefix, timeHex: (params[5] as! String).lowercased(),
                     header: header, solution: solution, hashInput: input,
                     nonceOffset: 143+1329+prefix.count, nonceBytes: min(8,15-prefix.count), receivedAt: Date())

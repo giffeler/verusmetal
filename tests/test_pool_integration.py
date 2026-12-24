@@ -44,17 +44,17 @@ if options.credentials_case != 'default':
     ENVIRONMENT['VERUSMETAL_POOL_PASSWORD'] = 'environment-test-password'
 TARGET = ((1 << 256)-1)//32
 lib = ctypes.CDLL(str(CHECKER))
-lib.vm_cpu_hashes.argtypes = [ctypes.c_void_p,ctypes.POINTER(ctypes.c_uint32),ctypes.c_uint32,
-                              ctypes.c_uint32,ctypes.c_void_p,ctypes.c_void_p]
-lib.vm_cpu_hashes.restype = None
+lib.vm_cpu_hashes_versioned.argtypes = [ctypes.c_void_p,ctypes.POINTER(ctypes.c_uint32),ctypes.c_uint32,
+                              ctypes.c_uint32,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_bool]
+lib.vm_cpu_hashes_versioned.restype = None
 
 
-def digest(data):
+def digest(data, version):
     storage = ctypes.create_string_buffer(data)
     output = ctypes.create_string_buffer(32)
     scratch = ctypes.create_string_buffer(8896)
     length = ctypes.c_uint32(len(data))
-    lib.vm_cpu_hashes(storage,ctypes.byref(length),len(data),1,output,scratch)
+    lib.vm_cpu_hashes_versioned(storage,ctypes.byref(length),len(data),1,output,scratch,version == 9)
     return output.raw
 
 
@@ -85,7 +85,7 @@ def validate_share(params, work, prefix):
     block = bytearray(bytes.fromhex(''.join(work[1:7]))+nonce+serialized_solution)
     if sol[0] >= 7:
         for lo,hi in [(4,100),(104,140),(151,215)]:block[lo:hi]=bytes(hi-lo)
-    assert int.from_bytes(digest(bytes(block)),'little') <= TARGET, 'CPU rejected share target'
+    assert int.from_bytes(digest(bytes(block),sol[0]),'little') <= TARGET, 'CPU rejected share target'
 
 
 server = socket.socket(); server.bind(('127.0.0.1',0)); server.listen(2); server.settimeout(15)
@@ -101,8 +101,9 @@ def serve():
             with sock:
                 stream=sock.makefile('rb')
                 prefix = '01020304' if session==0 else '05060708'
-                work=job('current'+str(session),8 if session==0 else 4)
+                work=job('current'+str(session),9 if session==0 else 4)
                 sub=json.loads(stream.readline());assert sub['method']=='mining.subscribe'
+                assert sub['params'] == ['verusmetal/0.3.0']
                 if session == 0:time.sleep(1.2)
                 send(sock,{'id':sub['id'],'result':[None,prefix],'error':None},fragment=True)
                 auth=json.loads(stream.readline());assert auth['method']=='mining.authorize'
@@ -112,7 +113,9 @@ def serve():
                 if session == 0:
                     send(sock,{'id':auth['id'],'result':True,'error':None})
                     time.sleep(2.1)
-                if session == 1:send(sock,{'method':'mining.notify','params':job('superseded',7)})
+                if session == 1:
+                    send(sock,{'method':'mining.notify','params':job('superseded',7)})
+                    send(sock,{'method':'mining.notify','params':job('also-superseded',8)})
                 send(sock,{'method':'mining.notify','params':work})
                 if session == 1:send(sock,{'id':auth['id'],'result':True,'error':None})
                 # Allow a real rate sample before any share; no easy-target backpressure.
@@ -207,6 +210,9 @@ assert result.returncode==0,result.returncode
 assert len(accepted)==2,accepted
 records=[json.loads(line) for line in log.read_text().splitlines()]
 assert len({r['sessionID'] for r in records})==1
+assert records[0]['fields']['version']=='0.3.0'
+versions={(r['fields']['solution_version'], r['fields']['hash_version']) for r in records if r['type']=='job_received'}
+assert {('9','2.3'), ('7','2.2'), ('8','2.2'), ('4','2.2')} <= versions,versions
 assert sum(r['type']=='share_accepted' for r in records)==2
 assert sum(r['type']=='session_ended' for r in records)==1
 assert sum(r['type']=='connected' for r in records)>=2

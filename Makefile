@@ -111,6 +111,7 @@ integration-miner: miner
 	$(CXX) -O3 -std=c++20 -mcpu=native -dynamiclib src/v22/cpu.cpp -o build/setup/libverus-check.dylib
 	python3 tests/test_cli.py
 	python3 tests/test_pool_integration.py
+	python3 tests/test_pool_limits.py
 
 mine: miner
 	./build/miner/Build/Products/Release/verusmetal mine --config Config/local.json

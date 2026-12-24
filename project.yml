@@ -72,6 +72,8 @@ targets:
       - path: Sources/verusmetal/Arguments.swift
       - path: Sources/verusmetal/MiningCoordinator.swift
       - path: Sources/verusmetal/SearchStatistics.swift
+      - path: tests/v23-vectors.json
+        buildPhase: resources
       - path: tests/v22-vectors.json
         buildPhase: resources
     dependencies:

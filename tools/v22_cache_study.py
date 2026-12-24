@@ -40,8 +40,8 @@ metal(control, 'control')
 # Research queue kernel uses the canonical step without altering production code.
 core = (ROOT / 'src/v22/core.h').read_text()
 start = core.index('        U64 selector = low(acc);', core.index('VM_INLINE U64 mix('))
-end = core.index('    return reduce(acc);', start)
-body = core[start:end].removesuffix('    }\n')
+end = core.index('        if (v23) {', start)  # This study replays v2.2 only.
+body = core[start:end]
 step = '\ntemplate<typename Work>\nVM_INLINE V mixStep(Work work, V acc) {\n'+body+'    return acc;\n}\n'
 core = core.replace('#include "platform.h"', '#include "'+str(ROOT / 'src/v22/platform.h')+'"')
 (OUT / 'binned-core.h').write_text(core+step)

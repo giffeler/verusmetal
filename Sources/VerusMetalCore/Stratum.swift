@@ -1,6 +1,8 @@
 import Foundation
 import Network
 
+public let verusMetalVersion = "0.3.0"
+
 public struct ShareMetadata: Sendable {
     public let id: Int
     public let jobID: String
@@ -180,7 +182,7 @@ public final class VerusStratumClient: @unchecked Sendable {
         case .ready:
             ready = true
             handler(.connected)
-            send(id: 1, method: "mining.subscribe", params: ["verusmetal/0.2.3"])
+            send(id: 1, method: "mining.subscribe", params: ["verusmetal/\(verusMetalVersion)"])
         case .waiting(let error): reportDisconnect(error.localizedDescription, connection: candidate)
         case .failed(let error): reportDisconnect(error.localizedDescription, connection: candidate)
         case .cancelled: reportDisconnect("cancelled", connection: candidate)
@@ -254,7 +256,8 @@ public final class VerusStratumClient: @unchecked Sendable {
                 try process(message)
             } catch {
                 handler(.protocolError(error.localizedDescription))
-                reportDisconnect("invalid Stratum message", connection: connection)
+                // process() reports local validation messages, never pool-provided error prose.
+                reportDisconnect(error.localizedDescription, connection: connection)
                 return false
             }
         }

@@ -69,31 +69,40 @@ private struct Configuration: Decodable {
     private static func verify(_ args: Arguments) throws {
         try args.validate(valueOptions:["fixtures"])
         struct Fixture: Decodable { let input: String; let digest: String }
-        struct File: Decodable { let vectors: [Fixture] }
+        struct File: Decodable { let algorithm: String; let vectors: [Fixture] }
         let file = try JSONDecoder().decode(File.self,from: Data(contentsOf: URL(fileURLWithPath:args.require("fixtures"))))
-        let solver = try MetalVerusSolver(batchSize: 1,validation: true)
-        for fixture in file.vectors {
-            guard let input = [UInt8](hex:fixture.input), let expected = [UInt8](hex:fixture.digest) else { throw CLIError.fixture("hex") }
-            let result = try solver.search(input: input,nonceOffset:0,nonceBytes:0,target:.max)
-            guard VerusHash.digest(input) == expected,
-                  try PreparedVerusHash(input:input,nonceOffset:0,nonceBytes:0).digest() == expected,
-                  result.candidates.first?.digest == expected else { throw CLIError.fixture("digest mismatch") }
+        let hashVersion: VerusHashVersion
+        switch file.algorithm {
+        case "VerusHash v2.2": hashVersion = .v22
+        case "VerusHash v2.3": hashVersion = .v23
+        default: throw CLIError.fixture("unsupported algorithm")
         }
-        print("Verified \(file.vectors.count) independent CPU/GPU reference vectors with Metal validation.")
+        guard !file.vectors.isEmpty else { throw CLIError.fixture("empty vector list") }
+        let solver = try MetalVerusSolver(batchSize: 1,validation: true)
+        for (index, fixture) in file.vectors.enumerated() {
+            guard let input = [UInt8](hex:fixture.input), let expected = [UInt8](hex:fixture.digest) else { throw CLIError.fixture("hex") }
+            let result = try solver.search(input: input,nonceOffset:0,nonceBytes:0,target:.max,version:hashVersion)
+            guard VerusHash.digest(input,version:hashVersion) == expected,
+                  try PreparedVerusHash(input:input,nonceOffset:0,nonceBytes:0,version:hashVersion).digest() == expected,
+                  result.candidates.first?.digest == expected else { throw CLIError.fixture("digest mismatch at vector \(index + 1)") }
+        }
+        print("Verified \(file.vectors.count) \(file.algorithm) CPU/GPU reference vectors with Metal validation.")
     }
     private static func benchmark(_ args: Arguments) throws {
-        try args.validate(valueOptions:["duration","batch-nonces"],flagOptions:["json"])
+        try args.validate(valueOptions:["duration","batch-nonces","hash-version"],flagOptions:["json"])
+        guard let hashVersion = VerusHashVersion(rawValue: args.string("hash-version") ?? "2.3")
+        else { throw CLIError.invalidArgument("--hash-version must be 2.2 or 2.3") }
         let duration = try args.int("duration",default:10,in:1...3600)
         let solver = try MetalVerusSolver(batchSize:args.int("batch-nonces",default:32768,in:1...32768))
         let stats = StatisticsStore(); var accumulator = SearchStatisticsAccumulator()
         let input = [UInt8](repeating:0,count:1487)
         let warmup = ProcessInfo.processInfo.systemUptime
         while ProcessInfo.processInfo.systemUptime-warmup < 0.75 {
-            _ = try solver.search(input:input,nonceOffset:1479,nonceBytes:8,target:.zero)
+            _ = try solver.search(input:input,nonceOffset:1479,nonceBytes:8,target:.zero,version:hashVersion)
         }
         let start = ProcessInfo.processInfo.systemUptime; var nonce: UInt64 = 0
         while ProcessInfo.processInfo.systemUptime-start < Double(duration) {
-            let batch = try solver.search(input:input,nonceOffset:1479,nonceBytes:8,target:.zero,firstNonce:nonce)
+            let batch = try solver.search(input:input,nonceOffset:1479,nonceBytes:8,target:.zero,version:hashVersion,firstNonce:nonce)
             nonce += UInt64(batch.nonceCount)
             accumulator.append(batch)?.record(in:stats)
         }
@@ -106,6 +115,7 @@ private struct Configuration: Decodable {
             struct Report: Encodable {
                 let schemaVersion: Int
                 let version: String
+                let hashVersion: VerusHashVersion
                 let device: String
                 let batchNonces: Int
                 let requestedDurationSeconds: Int
@@ -118,14 +128,14 @@ private struct Configuration: Decodable {
                 let averageHashrate: Double
                 let effectiveHashrate: Double
             }
-            try printJSON(Report(schemaVersion:1,version:version,device:solver.device.name,
+            try printJSON(Report(schemaVersion:1,version:version,hashVersion:hashVersion,device:solver.device.name,
                                  batchNonces:solver.batchSize,requestedDurationSeconds:duration,
                                  durationSeconds:elapsed,nonces:s.nonces,dispatches:s.dispatches,
                                  gpuSeconds:s.gpuSeconds,commandWallSeconds:s.activeSeconds,
                                  gpuHashrate:gpuHashrate,averageHashrate:s.averageHashrate,
                                  effectiveHashrate:effectiveHashrate))
         } else {
-            print(String(format:"GPU %.3f MH/s | dispatch/wait %.3f MH/s | whole loop %.3f MH/s",
+            print(String(format:"VerusHash v\(hashVersion.rawValue) | GPU %.3f MH/s | dispatch/wait %.3f MH/s | whole loop %.3f MH/s",
                          gpuHashrate/1e6,s.averageHashrate/1e6,effectiveHashrate/1e6))
         }
     }
@@ -169,18 +179,21 @@ private struct Configuration: Decodable {
         defer { signals.forEach { $0.cancel() } }
         let start = ProcessInfo.processInfo.systemUptime
         var lastTelemetry = start
-        // A session-wide counter avoids reusing search space when a target changes.
+        let deadline = duration.map { start + Double($0) }
+        func limitReached() -> Bool {
+            if let deadline, ProcessInfo.processInfo.systemUptime >= deadline { return true }
+            if let shareLimit, stats.snapshot().accepted >= UInt64(shareLimit) { return true }
+            return false
+        }
         var nonceSequence: NonceSequence?
-        var noncePrefix: [UInt8]?
+        var nonceJob: VerusStratumJob?
         var accumulator = SearchStatisticsAccumulator()
         let workerDescription = worker.map { ", worker \($0)" } ?? ""
         console.message("Mining on \(client.redactedHost)\(workerDescription), device \(solver.device.name)")
         coordinator.start()
         do {
-            while !coordinator.isStopped {
+            while !coordinator.isStopped && !limitReached() {
                 let now = ProcessInfo.processInfo.systemUptime
-                if let duration, now-start >= Double(duration) { break }
-                if let shareLimit, stats.snapshot().accepted >= UInt64(shareLimit) { break }
                 if now-lastTelemetry >= Double(telemetryInterval) {
                     accumulator.flush()?.record(in:stats)
                     coordinator.recordTelemetry(); lastTelemetry = now
@@ -190,14 +203,25 @@ private struct Configuration: Decodable {
                     console.status(stats.snapshot())
                 }
                 guard let job = coordinator.nextWork() else { continue }
-                if noncePrefix != job.extraNoncePrefix {
-                    nonceSequence = NonceSequence(start: UInt64.random(in:0...job.maximumNonce/2), maximum: job.maximumNonce)
-                    noncePrefix = job.extraNoncePrefix
+                if nonceJob?.generation != job.generation {
+                    // A new target or job ID alone must never restart the same range.
+                    if nonceJob?.extraNoncePrefix != job.extraNoncePrefix || nonceJob?.hashInput != job.hashInput {
+                        let first = job.nonceBytes <= 4 ? 0 : UInt64.random(in: 0...job.maximumNonce/2)
+                        nonceSequence = NonceSequence(start: first, maximum: job.maximumNonce)
+                    }
+                    nonceJob = job
                 }
-                let nonce = try nonceSequence!.take(solver.batchSize)
-                let batch = try solver.search(job:job,firstNonce:nonce)
+                guard let range = nonceSequence?.take(upTo: solver.batchSize) else {
+                    accumulator.flush()?.record(in:stats)
+                    coordinator.exhausted(job)
+                    continue
+                }
+                let batch = try solver.search(job:job,firstNonce:range.first,count:range.count)
                 accumulator.append(batch)?.record(in:stats)
-                for candidate in batch.candidates { try coordinator.submit(candidate,for:job) }
+                for candidate in batch.candidates {
+                    if coordinator.isStopped || limitReached() { break }
+                    try coordinator.submit(candidate,for:job,limitReached:limitReached)
+                }
             }
             accumulator.flush()?.record(in:stats)
             if duration != nil && stats.snapshot().nonces == 0 && !coordinator.isStopped {

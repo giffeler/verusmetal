@@ -13,13 +13,14 @@ struct NonceSequence {
     private let maximum: UInt64
     private var exhausted = false
     init(start: UInt64, maximum: UInt64) { self.next = start; self.maximum = maximum }
-    mutating func take(_ count: Int) throws -> UInt64 {
-        guard count > 0, !exhausted, next <= maximum, UInt64(count-1) <= maximum-next
-        else { throw VerusError.invalid("Nonce range exhausted") }
+    mutating func take(upTo limit: Int) -> (first: UInt64, count: Int)? {
+        guard limit > 0, !exhausted, next <= maximum else { return nil }
+        // Keep the inclusive distance representable even for the full UInt64 range.
+        let distance = min(UInt64(limit - 1), maximum - next)
         let first = next
-        let last = next+UInt64(count-1)
-        if last == maximum { exhausted = true } else { next = last+1 }
-        return first
+        let last = next + distance
+        if last == maximum { exhausted = true } else { next = last + 1 }
+        return (first, Int(distance) + 1)
     }
 }
 
@@ -59,7 +60,7 @@ final class MiningCoordinator: @unchecked Sendable {
     func start() {
         condition.lock(); defer { condition.unlock() }
         guard !stopped else { return }
-        emit("session_started", ["device": stats.snapshot().device, "batch_size": String(batchSize),
+        emit("session_started", ["version": version, "device": stats.snapshot().device, "batch_size": String(batchSize),
                                  "telemetry_interval_seconds": String(telemetryInterval)])
         recordTelemetryLocked(kind: "initial")
         onStartupStatus("Connecting to pool...")
@@ -88,6 +89,8 @@ final class MiningCoordinator: @unchecked Sendable {
             if authorized && !wasMining { onStartupStatus(nil) }
             emit("job_received", ["job":incoming.id, "generation":String(incoming.generation),
                                   "target_hex":incoming.target.bigEndianBytes.hex,
+                                  "solution_version":String(incoming.solutionVersion),
+                                  "hash_version":incoming.hashVersion.rawValue,
                                   "clean_jobs":String(incoming.cleanJobs)])
             condition.broadcast()
         case .shareSubmitted(let share):
@@ -105,7 +108,7 @@ final class MiningCoordinator: @unchecked Sendable {
             stats.update { $0.lastError = reason }; emit("protocol_error", ["reason":reason])
         case .disconnected(let reason):
             job = nil; latestTarget = nil; authorized = false; reconnectGeneration &+= 1
-            stats.update { $0.state = .disconnected; $0.lastError = reason }
+            stats.update { $0.state = .disconnected; $0.jobID = nil; $0.hashrate = 0; $0.lastError = reason }
             onMessage("Disconnected: \(reason)")
             emit("disconnected", ["reason":reason]); condition.broadcast()
             let token = reconnectGeneration
@@ -138,8 +141,17 @@ final class MiningCoordinator: @unchecked Sendable {
         condition.lock(); defer { condition.unlock() }
         return !stopped && authorized && job?.generation == work.generation
     }
-    func submit(_ candidate: Candidate, for work: VerusStratumJob) throws {
-        guard VerusHash.digest(try work.input(nonce: candidate.nonce)) == candidate.digest,
+    func exhausted(_ work: VerusStratumJob) {
+        condition.lock(); defer { condition.unlock() }
+        guard !stopped, authorized, job?.generation == work.generation else { return }
+        job = nil
+        stats.update { $0.jobID = nil; $0.state = .authorized; $0.hashrate = 0 }
+        emit("nonce_range_exhausted", ["job": work.id, "generation": String(work.generation)])
+        onStartupStatus("Nonce range complete. Waiting for new work...")
+    }
+    func submit(_ candidate: Candidate, for work: VerusStratumJob,
+                limitReached: () -> Bool = { false }) throws {
+        guard VerusHash.digest(try work.input(nonce: candidate.nonce), version: work.hashVersion) == candidate.digest,
               VerusHash.meetsTarget(candidate.digest, work.target)
         else { throw VerusError.invalid("CPU/GPU share verification failed") }
         stats.update { $0.verified += 1 }
@@ -148,6 +160,7 @@ final class MiningCoordinator: @unchecked Sendable {
         condition.unlock()
         guard let client else { stats.update { $0.stale += 1 }; return }
         while isCurrent(work) {
+            if limitReached() { return }
             do {
                 _ = try client.submit(job: work, nonce: candidate.nonce)
                 return

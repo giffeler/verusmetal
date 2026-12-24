@@ -8,28 +8,33 @@ extern "C" void vm_cpu_prepare(const uint8_t *input, uint32_t size, void *prepar
 
 extern "C" int vm_cpu_finish_nonce(const uint8_t *input, uint32_t size, uint32_t nonceOffset,
                                    uint32_t nonceBytes, uint64_t nonce, const void *prepared,
-                                   void *scratch, uint8_t *output) {
+                                   void *scratch, uint8_t *output, bool v23) {
     if (nonceBytes > 8 || nonceOffset > size || nonceBytes > size-nonceOffset) return -1;
     if (!canCacheNonce(size, nonceOffset, nonceBytes)) {
         std::vector<uint8_t> bytes(input, input+size);
         for (U32 i = 0; i < nonceBytes; ++i) bytes[nonceOffset+i] = uint8_t(nonce >> (8*i));
-        hash(bytes.data(), size, Workspace{static_cast<V *>(scratch), 1}, reinterpret_cast<V *>(output));
+        hash(bytes.data(), size, Workspace{static_cast<V *>(scratch), 1}, reinterpret_cast<V *>(output), v23);
         return 0;
     }
     U32 dirty[16];
     V seeds[4];
     OverlayWorkspace work{static_cast<const V *>(prepared), static_cast<V *>(scratch), dirty, seeds, 1, 1};
     work.reset();
-    finishNonce(work, size, nonceOffset, nonceBytes, nonce, reinterpret_cast<V *>(output));
+    finishNonce(work, size, nonceOffset, nonceBytes, nonce, reinterpret_cast<V *>(output), v23);
     return 1;
 }
 
 extern "C" void vm_cpu_hashes(const uint8_t *input, const uint32_t *lengths, uint32_t stride,
                               uint32_t count, uint8_t *output, void *scratch) {
+    vm_cpu_hashes_versioned(input, lengths, stride, count, output, scratch, false);
+}
+
+extern "C" void vm_cpu_hashes_versioned(const uint8_t *input, const uint32_t *lengths, uint32_t stride,
+                                        uint32_t count, uint8_t *output, void *scratch, bool v23) {
     Workspace work{static_cast<V *>(scratch), 1};
     // Serial hashes. ARM AES and PMULL operate only within the current hash.
     for (U32 i = 0; i != count; ++i)
-        hash(input + size_t(i)*stride, lengths[i], work, reinterpret_cast<V *>(output) + 2*i);
+        hash(input + size_t(i)*stride, lengths[i], work, reinterpret_cast<V *>(output) + 2*i, v23);
 }
 
 extern "C" int vm_primitive_test() {

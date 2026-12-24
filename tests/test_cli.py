@@ -6,6 +6,7 @@ import math
 import pathlib
 import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BINARY = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "build/miner/Build/Products/Release/verusmetal"
@@ -22,7 +23,7 @@ def run(*arguments, success=True):
     return result.stdout
 
 
-assert run("--version").strip() == "VerusMetal 0.2.3"
+assert run("--version").strip() == "VerusMetal 0.3.0"
 for command in ["devices", "verify", "benchmark", "mine"]:
     assert f"verusmetal {command}" in run(command, "--help")
     assert run(command, "--help") == run(command, "-h")
@@ -37,8 +38,19 @@ for arguments in [[], ["unknown"], ["--version", "--json"], ["help", "--unknown"
 devices = json.loads(run("devices", "--json"))
 assert devices and all(isinstance(d["name"], str) and isinstance(d["unifiedMemory"], bool)
                        and d["recommendedWorkingSetBytes"] > 0 for d in devices)
+for version, count in [("22", 148), ("23", 80)]:
+    path = ROOT / f"tests/v{version}-vectors.json"
+    assert f"Verified {count} " in run("verify", "--fixtures", str(path))
+with tempfile.TemporaryDirectory() as directory:
+    fixture = pathlib.Path(directory) / "fixture.json"
+    for algorithm, vectors in [("VerusHash v2.3", []), ("unknown", [json.loads(path.read_text())["vectors"][0]])]:
+        fixture.write_text(json.dumps({"algorithm": algorithm, "vectors": vectors}))
+        run("verify", "--fixtures", str(fixture), success=False)
+run("benchmark", "--hash-version", "2.4", success=False)
 for option in ["--batch-nonces", "--batch"]:
-    report = json.loads(run("benchmark", "--duration", "1", option, "64", "--json"))
+    extra = ["--hash-version", "2.2"] if option == "--batch" else []
+    report = json.loads(run("benchmark", "--duration", "1", option, "64", "--json", *extra))
+    assert report["hashVersion"] == ("2.2" if extra else "2.3")
     assert report["schemaVersion"] == 1 and report["batchNonces"] == 64
     assert report["requestedDurationSeconds"] == 1 and report["durationSeconds"] >= 1
     assert report["nonces"] == report["dispatches"] * 64 > 0
