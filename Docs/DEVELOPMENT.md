@@ -62,11 +62,13 @@ make integration-miner
 make sanitize-v22
 ```
 
-The unit suite covers 148 independent digests, partial GPU groups, target
+The unit suite covers 148 v2.2 and 80 v2.3 independent digests, partial GPU groups, target
 boundaries, nonce bounds, solution normalization, stale jobs and lifecycle
 handling. The integration target first tests the built CLI's help, strict parsing,
 batch alias and JSON rate accounting. The pool test starts a local TCP server, checks CPU-verified
 submissions, changes jobs, disconnects, reconnects and probes the loopback API.
+A separate loopback test covers a 14-byte prefix with the default batch and a
+full submission queue with no acknowledgements. Both runs must stop on time.
 To exercise terminal refreshes and width handling after the integration build:
 
 ```sh

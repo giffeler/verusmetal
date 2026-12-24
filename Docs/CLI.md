@@ -26,13 +26,18 @@ Mining uses the system default Metal device; there is no device-selection option
 verusmetal benchmark --duration 10 --batch-nonces 32768 --json
 ```
 
-Measures full VerusHash v2.2 on a synthetic 1,487-byte input, without contacting a
-pool. It uses the same per-job preparation and GPU nonce path as mining, with
-the nonce wholly in the final 15-byte tail. At least 0.75 seconds of warmup precedes the timed loop. A dispatch already
-in progress finishes before the duration limit is applied.
+Measures VerusHash v2.3 by default on a synthetic 1,487-byte input.
+Use `--hash-version 2.2` for comparisons with older releases. This option only
+applies to offline benchmarks. During mining, each pool job determines the algorithm.
+
+The benchmark uses the same job preparation and GPU search as mining, with
+the nonce wholly in the final 15-byte tail. The timed loop begins after at
+least 0.75 seconds of warmup. Any dispatch in progress finishes before the
+duration limit takes effect.
 
 | Option | Default | Accepted values |
 | --- | --- | --- |
+| `--hash-version VERSION` | `2.3` | `2.2` or `2.3` |
 | `--duration SECONDS` | `10` | Integers from 1 to 3,600 |
 | `--batch-nonces N` | `32768` | Integers from 1 to 32,768 |
 | `--batch N` | Same setting | Compatibility alias; do not combine with `--batch-nonces` |
@@ -43,6 +48,7 @@ Text reports MH/s. JSON schema version 1 reports rates in **hashes per second**:
 | Field | Meaning |
 | --- | --- |
 | `schemaVersion`, `version`, `device` | Report format, CLI version and device name |
+| `hashVersion` | VerusHash algorithm as a string, independent of the CLI version |
 | `batchNonces`, `requestedDurationSeconds` | Requested workload settings |
 | `durationSeconds` | Measured loop duration, excluding warmup |
 | `nonces`, `dispatches` | Completed work in the timed loop |
@@ -59,11 +65,13 @@ under similar thermal and power conditions using alternating repeated runs.
 
 ```sh
 verusmetal verify --fixtures tests/v22-vectors.json
+verusmetal verify --fixtures tests/v23-vectors.json
 ```
 
 Checks the independent reference digests on both CPU and GPU with Metal shader
-validation enabled. The fixture file is required and is distributed with the
-source, not embedded in the standalone executable.
+validation enabled. Each file must specify `algorithm` as `VerusHash v2.2` or
+`VerusHash v2.3` and contain a nonempty `vectors` array. The source checkout
+includes the files. The standalone executable requires an external fixture path.
 
 ## Mine
 
@@ -108,8 +116,10 @@ of mining; subsequent delays double (2, 4, 8, 16, ... seconds) up to
 `--stats-interval`. Each reconnect restarts this sequence. An in-flight GPU command
 or share submission can delay a refresh. Reconnects show the retry delay and subsequent connection phases.
 
-The first reached duration/share limit ends the session. Ctrl-C or SIGTERM also
-stops mining. Every GPU-found share is verified on the CPU before submission.
+The first duration or accepted-share limit ends the session. The miner rechecks
+limits between candidates and while waiting for submission capacity. In-flight
+GPU work finishes first. Ctrl-C or SIGTERM also stops mining. The CPU verifies
+each GPU candidate before submission.
 
 Password precedence is `--password VALUE`, then `VERUSMETAL_POOL_PASSWORD`, then
 `x`. There is no password field in configuration JSON. Passwords are not printed
@@ -136,8 +146,9 @@ whose nonce overlaps a full 32-byte block, the solver uses full hashing and
 reports `usesCachedHash == false`; that path also allocates input copies and
 8,896 workspace bytes per nonce. Zero-byte nonce fields can always use caching.
 
-The solver keeps command buffers synchronous; nonce allocation, stale-job
-rejection and statistics accounting retain their existing semantics. It has no CPU
+The requested batch size is an upper bound. A final short batch can use the
+remaining nonce space. The miner then waits for changed input or a new prefix.
+A target change alone leaves the cursor in place. The miner has no CPU
 mining mode, performance profiles, autotuning, selectable kernels or prebuilt mining dataset.
 The benchmark has JSON output; the mining command uses terminal status and the
 separate JSONL telemetry stream. Hardware temperatures in degrees are not exposed;

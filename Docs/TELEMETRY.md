@@ -62,7 +62,12 @@ session; do not add them to the `performance_snapshot` intervals.
 - `target_changed` records each received target as `target_hex`: exactly 64
   hexadecimal characters, a big-endian 256-bit target. This avoids ambiguity
   between pool difficulty conventions.
-- `job_received` includes job ID, generation, target and `clean_jobs`.
+- Starting in 0.3.0, `session_started` includes the CLI `version`.
+- `job_received` includes job ID, generation, target and `clean_jobs`. Starting
+  in 0.3.0, `solution_version` and `hash_version` identify the job format and
+  selected VerusHash algorithm. Older logs can omit these fields.
+- `nonce_range_exhausted` records the job and generation when a range has no
+  remaining nonces. The worker stays authorized and waits for changed work.
 - `share_submitted`, `share_accepted` and `share_rejected` include request ID,
   job ID, generation and the target used when submitting that share. A later
   job/target change does not overwrite this context.

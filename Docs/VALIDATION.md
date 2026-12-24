@@ -1,5 +1,60 @@
 # Miner validation
 
+## VerusMetal 0.3.0 on Apple M4, 24 December 2026
+
+The previous notarized 0.2.3 archive was verified against its published SHA-256
+before a 120-second LuckPool run. The pool authorized the worker, then sent
+solution version 9. The old decoder rejected that version, reconnected seven
+times and completed no work. The replacement selects VerusHash v2.3 for these
+jobs. In a four-minute development run the miner processed 13 jobs and the pool
+accepted all five submissions. See the [release record](releases/2026-12-24.md) for the
+separate test of the signed archive. All three raw logs remain local.
+
+| Session | Raw JSONL SHA-256 |
+| --- | --- |
+| 0.2.3 comparison | `1d333cc0c64be7776206f13d48c9e16f3887bbb62dd2921ed30787672bd11559` |
+| 0.3.0 development | `fd1b63f2b27475403324de4eafe326feb2bcbcdf57ade8de41074aea991c5d54` |
+| 0.3.0 signed archive | `1d118b909df6b89be85d27aa70a086f4f2dc8d72319abf7e55c0ddc4f329844a` |
+
+### Independent fixtures
+
+The [v2.3 corpus](../tests/v23-vectors.json) contains 80 raw digest vectors from
+the [VerusCoin reference](https://github.com/VerusCoin/VerusCoin/tree/5c7db9293eb0d141931707a785d77efddf066f63/src/crypto).
+An isolated portable reference build used upstream Haraka, Verus CLHash and
+`CVerusHashV2` without node or pool code. It first reproduced all 148 existing
+[v2.2 vectors](../tests/v22-vectors.json) with solution version 8. No reference
+implementation is linked into VerusMetal.
+
+To reproduce the new digests, initialize `CVerusHashV2` and construct a fresh
+hasher with solution version 9 for each hex-decoded input. Force key generation
+on the first zero seed by setting the cached seed to all ones before each case.
+Call `Write` and `Finalize2b` and compare the raw 32 output bytes in order.
+The first 76 inputs are ascending bytes modulo 256 of lengths 0–64, 79, 95,
+96, 127, 128, 255, 256, 1,024, 1,472, 1,487 and 4,096. The final four use the
+normalized synthetic PBaaS job in `testVersion9JobAndHashSwitch` with prefix
+`01020304` and nonces 0, 1, `0x0102030405060708` and `UInt64.max`.
+
+### Regression coverage
+
+- Swift Testing ran 21 tests in Debug, Profile and Release with testability enabled.
+  The separately packaged Release executable uses production settings.
+- Both fixture files passed full and prepared CPU hashing and Metal search with
+  shader validation. Additional tests cover changing versions without changing
+  the cached input, partial threadgroups, full-block fallback, prefixes 1–14,
+  malformed descriptors and rejection of unsupported versions.
+- The loopback pool checked version 9 and legacy submissions, reconnect, target
+  replacement, credentials, quiet mode, terminal output, JSONL and the local API.
+  With a 14-byte prefix, two distinct inputs used 256 nonces each. An intervening
+  target update did not repeat the search. With 1,024 unanswered submissions,
+  the miner honored the three-second deadline and reported all of them unresolved.
+- ASan and UBSan passed both corpora and 21,000 additional cached nonce
+  comparisons per algorithm. The v2.2 standalone validation, 8,192 primitive
+  cases and 512 directed overlay cases also passed.
+
+The historical reports below describe earlier v2.2 builds and workloads.
+
+## Initial validation, September 2026
+
 Local platform: Apple M4, macOS 27.0 (26A428), Xcode 27.0 (27A266a), Swift 6.4.
 
 - Independent corpus: 148 known-answer digests through the CPU backend and the
